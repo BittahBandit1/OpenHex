@@ -1,0 +1,13 @@
+# build output and test-runner files
+build/
+claude-runs/
+# generated C (make gen, then python3 reapply_fixes.py); 270 MB, reproducible from the exe
+gen/
+gen_before_regen/
+gen_with_counters_tmp/
+# prebuilt third-party libraries
+external/
+# the game's executable (Sega's, not ours to keep in a repository)
+orig.exe
+*.bak*
+.DS_Store
