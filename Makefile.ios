@@ -1,0 +1,31 @@
+# OpenHex for iPad: make -f Makefile.ios probe | deps | ipa   (build-ios/OpenHex.ipa, unsigned: sign it with your own
+# service; it asks for the extended-virtual-addressing and increased-memory-limit entitlements)
+PLATFORM ?= ios
+BUILD    = build-$(PLATFORM)
+include Makefile
+
+probe:
+	@echo "sdk: $(IOS_SDK)"; xcrun --sdk iphoneos --show-sdk-version; xcrun -sdk iphoneos clang --version | head -1
+	@which meson cmake ninja; sysctl -n hw.ncpu
+deps: $(FFMPEG_OUT)/lib/libavcodec.a $(SM3_DXBC_OUT)/libdxbc_spv.a $(SM3_SPVC_LIBS)
+
+IPA_APP  = $(BUILD)/Payload/OpenHex.app
+MAC_ICNS = $(firstword $(wildcard build/OpenHex.app/Contents/Resources/*.icns))
+bundle: $(BUILD)/$(APP_NAME)
+	rm -rf $(BUILD)/Payload $(BUILD)/OpenHex.ipa; mkdir -p $(IPA_APP)
+	cp $(BUILD)/$(APP_NAME) $(IPA_APP)/OpenHex
+	cp "$(GAME_EXE)" $(IPA_APP)/orig.exe
+	cp ios/Info.plist $(IPA_APP)/Info.plist
+	@if [ -n "$(MAC_ICNS)" ]; then \
+	    sips -s format png --resampleHeightWidth 152 152 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon76x76@2x~ipad.png" >/dev/null; \
+	    sips -s format png --resampleHeightWidth 167 167 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon83.5x83.5@2x~ipad.png" >/dev/null; \
+	    sips -s format png --resampleHeightWidth 76 76 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon76x76~ipad.png" >/dev/null; fi
+	printf 'APPL????' > $(IPA_APP)/PkgInfo
+	$(if $(filter iossim,$(PLATFORM)),plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' $(IPA_APP)/Info.plist; plutil -replace DTPlatformName -string iphonesimulator $(IPA_APP)/Info.plist)
+	codesign -f -s - --entitlements ios/OpenHex.entitlements $(IPA_APP)/OpenHex
+ipa: bundle
+	cd $(BUILD) && zip -qry OpenHex.ipa Payload
+	@ls -la $(BUILD)/OpenHex.ipa
+# the iOS Simulator build (make -f Makefile.ios PLATFORM=iossim simapp): build-iossim/Payload/OpenHex.app
+simapp: bundle
+.PHONY: probe deps ipa bundle simapp

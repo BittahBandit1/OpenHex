@@ -1,4 +1,4 @@
-# Sonic Lost World — native Metal renderer plan
+# OpenHex (Sonic Lost World) — native Metal renderer plan
 
 Goal: replace the D3D9 → DXVK → Vulkan → KosmicKrisp → Metal chain with a direct
 D3D9 → Metal renderer, built on the framework's `mtl_render.m` (low-level Metal API)

@@ -1,0 +1,7 @@
+# OpenHex (Sonic Lost World) — Linux build (SDL3 + DXVK native). make -f Makefile.linux CC=... CXX=... FFMPEG_OUT=...
+FW        ?= ../Recomp-Framework
+GAME_EXE  = orig.exe
+APP_NAME  = OpenHex
+GAME_SRC  = src/game.c src/slw_shims.c src/linux_paths.c $(sort $(wildcard src/ft/ft_*.c))
+include $(FW)/win32/linux.mk
+CFLAGS += -I$(CURDIR)/external/freetype/include -I$(CURDIR)/src/ft

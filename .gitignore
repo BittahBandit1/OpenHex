@@ -5,9 +5,14 @@ claude-runs/
 gen/
 gen_before_regen/
 gen_with_counters_tmp/
-# prebuilt third-party libraries
-external/
+# prebuilt third-party libraries (FreeType is vendored source, built by src/ft/*.c: kept)
+external/*
+!external/freetype/
 # the game's executable (Sega's, not ours to keep in a repository)
 orig.exe
 *.bak*
 .DS_Store
+build-ios/
+build-iossim/
+# icons taken from the game executable (SEGA artwork): make locally, not in the repository
+flatpak/icon*.png

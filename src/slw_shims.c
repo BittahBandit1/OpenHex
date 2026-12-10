@@ -1,9 +1,12 @@
-// Sonic Lost World — kernel32/CRT shims missing from the win32 runtime.
+#include <sched.h>
+#include <time.h>
+#include <unistd.h>
+// OpenHex (Sonic Lost World) — kernel32/CRT shims missing from the win32 runtime.
 // Each SHIM defines a strong I_<dll>_<name> that overrides the weak unimpl_import
 // fallback the translator emits in gen/tables.c. Keep these in the game project.
 #include "rt32.h"
 #include <math.h>
-#include <mach/mach_time.h>
+#include "mach_compat.h"
 
 // D3DX texture/image loaders implemented in d3d9_bridge.cpp (they need host D3D9 objects)
 extern uint32_t d3dx_get_image_info(uint32_t data, uint32_t size, uint32_t info);
@@ -92,7 +95,7 @@ SHIM(kernel32_GetProcessAffinityMask, 3) { if (ARG(1)) wr32(ARG(1), 0xFF); if (A
 SHIM(kernel32_GetCurrentThread, 0) { return rt_thread() ? rt_thread()->handle : 0x100u; }
 SHIM(kernel32_SetThreadAffinityMask, 2) { return 0xFF; }
 SHIM(kernel32_SuspendThread, 1) { if (rt_verbose) rt_log("[k32] SuspendThread(0x%x) -> not supported", ARG(0)); return 0xFFFFFFFFu; }
-SHIM(kernel32_SwitchToThread, 0) { pthread_yield_np(); return 1; }
+SHIM(kernel32_SwitchToThread, 0) { sched_yield(); return 1; }
 SHIM(kernel32_GetThreadPriority, 1) { return 0; }
 SHIM(kernel32_IsDebuggerPresent, 0) { return 0; }
 
@@ -258,41 +261,203 @@ SHIM(kernel32_InterlockedFlushSList, 1) {
     return head;
 }
 
-// ---------------- FreeType (cdecl) — 2013 ABI guest-struct emulation ----------------
-// The game links against its own freetype6.dll (FreeType ~2.4/2.5). Its public structs differ from
-// brew's 2.15.0 (FT_FaceRec->glyph is at 0x54 there vs 0x98 in 2.15). We build guest structs with the
-// 2013 layout so the game's direct reads (face->glyph, bitmap glyph ->left/top/bitmap) land on real
-// fields, and stub glyph rendering to empty bitmaps (no text yet, but no NULL-face crash).
-// 2013 offsets (32-bit): FT_FaceRec.glyph=0x54; FT_GlyphRec=20 bytes (advance at 12);
-// FT_BitmapGlyphRec: left=20, top=24, bitmap=28; FT_Bitmap: rows=0,width=4,pitch=8,buffer=12 (24 bytes).
+// ---------------- FreeType (cdecl): the game's freetype6.dll on a host FreeType ----------------
+// The game links its own freetype6.dll (FreeType ~2.4, 32-bit) and reads its public structs directly, so each
+// host object gets a guest mirror in the 2.4 32-bit layout, refreshed after every call that changes it. The
+// host FreeType (external/freetype, built by src/ft/*.c) does the real work, so text renders.
+// 2.4 32-bit offsets: FT_FaceRec glyph=0x54, size=0x58; FT_SizeRec metrics at 12; FT_GlyphSlotRec metrics=24,
+// advance=64, format=72, bitmap=76, bitmap_left=100, bitmap_top=104; FT_GlyphRec 20 bytes (format 8,
+// advance 12); FT_BitmapGlyphRec left=20, top=24, bitmap=28; FT_Bitmap rows,width,pitch,buffer,num_grays(16),
+// pixel_mode(18) (24 bytes). Mirrors keep the host pointer past the end of the guest struct.
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_GLYPH_H
+#include FT_STROKER_H
+#include <pthread.h>
+static pthread_mutex_t ft_mu = PTHREAD_MUTEX_INITIALIZER;
+static FT_Library ft_lib; static uint32_t ft_glib;
+enum { FTG_FACE = 256, FTG_SLOT = 176, FTG_SIZE = 48, FTG_GLYPH = 64, FTG_STROKER = 16 };
+static void *ft_host(uint32_t g, uint32_t sz) { void *h = 0; if (g) memcpy(&h, G2H(g + sz - 8), 8); return h; }
+static void ft_set_host(uint32_t g, uint32_t sz, void *h) { memcpy(G2H(g + sz - 8), &h, 8); }
+static uint32_t ft_gstr(const char *str) { if (!str) return 0; uint32_t n = (uint32_t)strlen(str) + 1, g = gmalloc(n); memcpy(G2H(g), str, n); return g; }
+// an FT_Bitmap into guest memory at gb (buffer copied to a new guest block, returned for freeing)
+static uint32_t ft_put_bitmap(uint32_t gb, const FT_Bitmap *bm) {
+    uint32_t n = bm->rows * (uint32_t)(bm->pitch < 0 ? -bm->pitch : bm->pitch), buf = 0;
+    if (n && bm->buffer) { buf = gmalloc(n); memcpy(G2H(buf), bm->buffer, n); }
+    wr32(gb + 0, bm->rows); wr32(gb + 4, bm->width); wr32(gb + 8, (uint32_t)bm->pitch); wr32(gb + 12, buf);
+    wr16(gb + 16, bm->num_grays); wr8(gb + 18, bm->pixel_mode); wr8(gb + 19, bm->palette_mode); wr32(gb + 20, 0);
+    return buf;
+}
+static void ft_size_mirror(uint32_t gface, FT_Face f) {
+    uint32_t gs = rd32(gface + 0x58); if (!gs || !f->size) return;
+    const FT_Size_Metrics *m = &f->size->metrics;
+    wr16(gs + 12, m->x_ppem); wr16(gs + 14, m->y_ppem); wr32(gs + 16, (uint32_t)m->x_scale); wr32(gs + 20, (uint32_t)m->y_scale);
+    wr32(gs + 24, (uint32_t)m->ascender); wr32(gs + 28, (uint32_t)m->descender); wr32(gs + 32, (uint32_t)m->height); wr32(gs + 36, (uint32_t)m->max_advance);
+}
+static void ft_slot_mirror(uint32_t gslot, FT_GlyphSlot s) {
+    const FT_Glyph_Metrics *m = &s->metrics;
+    wr32(gslot + 24, (uint32_t)m->width); wr32(gslot + 28, (uint32_t)m->height); wr32(gslot + 32, (uint32_t)m->horiBearingX); wr32(gslot + 36, (uint32_t)m->horiBearingY);
+    wr32(gslot + 40, (uint32_t)m->horiAdvance); wr32(gslot + 44, (uint32_t)m->vertBearingX); wr32(gslot + 48, (uint32_t)m->vertBearingY); wr32(gslot + 52, (uint32_t)m->vertAdvance);
+    wr32(gslot + 56, (uint32_t)s->linearHoriAdvance); wr32(gslot + 60, (uint32_t)s->linearVertAdvance);
+    wr32(gslot + 64, (uint32_t)s->advance.x); wr32(gslot + 68, (uint32_t)s->advance.y); wr32(gslot + 72, (uint32_t)s->format);
+    uint32_t old = rd32(gslot + 88); if (old) gfree(old);
+    ft_put_bitmap(gslot + 76, &s->bitmap);
+    wr32(gslot + 100, (uint32_t)s->bitmap_left); wr32(gslot + 104, (uint32_t)s->bitmap_top);
+    wr16(gslot + 108, (uint16_t)s->outline.n_contours); wr16(gslot + 110, (uint16_t)s->outline.n_points);
+    wr32(gslot + 144, (uint32_t)s->lsb_delta); wr32(gslot + 148, (uint32_t)s->rsb_delta);
+}
+static uint32_t ft_glyph_mirror(FT_Glyph g) {
+    uint32_t gg = gcalloc(1, FTG_GLYPH);
+    wr32(gg + 0, ft_glib); wr32(gg + 8, (uint32_t)g->format); wr32(gg + 12, (uint32_t)g->advance.x); wr32(gg + 16, (uint32_t)g->advance.y);
+    if (g->format == FT_GLYPH_FORMAT_BITMAP) {
+        FT_BitmapGlyph b = (FT_BitmapGlyph)g;
+        wr32(gg + 20, (uint32_t)b->left); wr32(gg + 24, (uint32_t)b->top); ft_put_bitmap(gg + 28, &b->bitmap);
+    } else if (g->format == FT_GLYPH_FORMAT_OUTLINE) {
+        FT_OutlineGlyph o = (FT_OutlineGlyph)g;
+        wr16(gg + 20, (uint16_t)o->outline.n_contours); wr16(gg + 22, (uint16_t)o->outline.n_points);
+    }
+    ft_set_host(gg, FTG_GLYPH, g);
+    return gg;
+}
+static void ft_glyph_free(uint32_t gg) {
+    if (!gg) return;
+    if (rd32(gg + 8) == FT_GLYPH_FORMAT_BITMAP && rd32(gg + 40)) gfree(rd32(gg + 40));
+    gfree(gg);
+}
 CSHIM(freetype6_FT_Init_FreeType) {
-    uint32_t lib = gcalloc(1, 8);
-    if (ARG(0)) wr32(ARG(0), lib);
+    pthread_mutex_lock(&ft_mu);
+    FT_Error e = 0;
+    if (!ft_lib) e = FT_Init_FreeType(&ft_lib);
+    if (!e && !ft_glib) ft_glib = gcalloc(1, 16);
+    if (ARG(0)) wr32(ARG(0), e ? 0 : ft_glib);
+    pthread_mutex_unlock(&ft_mu);
+    if (e) rt_log("[ft] FT_Init_FreeType failed: %d", e);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_New_Memory_Face) {   // (library, base, size, face_index, aface)
+    pthread_mutex_lock(&ft_mu);
+    FT_Face f = 0;
+    FT_Error e = ft_lib ? FT_New_Memory_Face(ft_lib, (const FT_Byte *)G2H(ARG(1)), (FT_Long)ARG(2), (FT_Long)(int32_t)ARG(3), &f) : FT_Err_Invalid_Library_Handle;
+    uint32_t gf = 0;
+    if (!e) {
+        gf = gcalloc(1, FTG_FACE); uint32_t slot = gcalloc(1, FTG_SLOT), size = gcalloc(1, FTG_SIZE);
+        wr32(gf + 0, (uint32_t)f->num_faces); wr32(gf + 4, (uint32_t)f->face_index); wr32(gf + 8, (uint32_t)f->face_flags); wr32(gf + 12, (uint32_t)f->style_flags);
+        wr32(gf + 16, (uint32_t)f->num_glyphs); wr32(gf + 20, ft_gstr(f->family_name)); wr32(gf + 24, ft_gstr(f->style_name));
+        wr32(gf + 52, (uint32_t)f->bbox.xMin); wr32(gf + 56, (uint32_t)f->bbox.yMin); wr32(gf + 60, (uint32_t)f->bbox.xMax); wr32(gf + 64, (uint32_t)f->bbox.yMax);
+        wr16(gf + 68, f->units_per_EM); wr16(gf + 70, (uint16_t)f->ascender); wr16(gf + 72, (uint16_t)f->descender); wr16(gf + 74, (uint16_t)f->height);
+        wr16(gf + 76, (uint16_t)f->max_advance_width); wr16(gf + 78, (uint16_t)f->max_advance_height);
+        wr16(gf + 80, (uint16_t)f->underline_position); wr16(gf + 82, (uint16_t)f->underline_thickness);
+        wr32(gf + 0x54, slot); wr32(gf + 0x58, size);
+        wr32(slot + 0, ft_glib); wr32(slot + 4, gf); wr32(size + 0, gf);
+        ft_set_host(gf, FTG_FACE, f);
+        ft_size_mirror(gf, f);
+        rt_log("[ft] face %s %s: %ld glyphs, %u units/EM", f->family_name ? f->family_name : "?", f->style_name ? f->style_name : "", (long)f->num_glyphs, f->units_per_EM);
+    } else rt_log("[ft] FT_New_Memory_Face(%u bytes) failed: %d", ARG(2), e);
+    if (ARG(4)) wr32(ARG(4), gf);
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Set_Char_Size) {   // (face, char_width, char_height, horz_resolution, vert_resolution)
+    pthread_mutex_lock(&ft_mu);
+    FT_Face f = (FT_Face)ft_host(ARG(0), FTG_FACE);
+    FT_Error e = f ? FT_Set_Char_Size(f, (FT_F26Dot6)(int32_t)ARG(1), (FT_F26Dot6)(int32_t)ARG(2), ARG(3), ARG(4)) : FT_Err_Invalid_Face_Handle;
+    if (!e) ft_size_mirror(ARG(0), f);
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Get_Char_Index) {
+    pthread_mutex_lock(&ft_mu);
+    FT_Face f = (FT_Face)ft_host(ARG(0), FTG_FACE);
+    uint32_t r = f ? FT_Get_Char_Index(f, ARG(1)) : 0;
+    pthread_mutex_unlock(&ft_mu);
+    return r;
+}
+CSHIM(freetype6_FT_Load_Glyph) {   // (face, glyph_index, load_flags)
+    pthread_mutex_lock(&ft_mu);
+    FT_Face f = (FT_Face)ft_host(ARG(0), FTG_FACE);
+    FT_Error e = f ? FT_Load_Glyph(f, ARG(1), (FT_Int32)ARG(2)) : FT_Err_Invalid_Face_Handle;
+    if (!e) ft_slot_mirror(rd32(ARG(0) + 0x54), f->glyph);
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Get_Glyph) {   // (slot, aglyph)
+    pthread_mutex_lock(&ft_mu);
+    FT_Face f = (FT_Face)ft_host(rd32(ARG(0) + 4), FTG_FACE);
+    FT_Glyph g = 0; FT_Error e = f ? FT_Get_Glyph(f->glyph, &g) : FT_Err_Invalid_Slot_Handle;
+    if (ARG(1)) wr32(ARG(1), e ? 0 : ft_glyph_mirror(g));
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Glyph_Stroke) {   // (pglyph, stroker, destroy)
+    pthread_mutex_lock(&ft_mu);
+    uint32_t pg = ARG(0), gg = pg ? rd32(pg) : 0;
+    FT_Glyph g = (FT_Glyph)ft_host(gg, FTG_GLYPH); FT_Stroker st = (FT_Stroker)ft_host(ARG(1), FTG_STROKER);
+    FT_Error e = FT_Err_Invalid_Argument;
+    if (g && st) {
+        FT_Glyph ng = g; e = FT_Glyph_Stroke(&ng, st, ARG(2) != 0);
+        if (!e) { if (ARG(2)) ft_glyph_free(gg); wr32(pg, ft_glyph_mirror(ng)); }
+    }
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Glyph_To_Bitmap) {   // (pglyph, render_mode, origin, destroy)
+    pthread_mutex_lock(&ft_mu);
+    uint32_t pg = ARG(0), gg = pg ? rd32(pg) : 0;
+    FT_Glyph g = (FT_Glyph)ft_host(gg, FTG_GLYPH);
+    FT_Error e = FT_Err_Invalid_Argument;
+    if (g) {
+        FT_Vector o, *op = 0; if (ARG(2)) { o.x = (int32_t)rd32(ARG(2)); o.y = (int32_t)rd32(ARG(2) + 4); op = &o; }
+        FT_Glyph ng = g; e = FT_Glyph_To_Bitmap(&ng, (FT_Render_Mode)ARG(1), op, ARG(3) != 0);
+        if (!e && ng != g) { if (ARG(3)) ft_glyph_free(gg); wr32(pg, ft_glyph_mirror(ng)); }
+    }
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Done_Glyph) {
+    pthread_mutex_lock(&ft_mu);
+    uint32_t gg = ARG(0); FT_Glyph g = (FT_Glyph)ft_host(gg, FTG_GLYPH);
+    if (g) { FT_Done_Glyph(g); ft_glyph_free(gg); }
+    pthread_mutex_unlock(&ft_mu);
     return 0;
 }
-CSHIM(freetype6_FT_New_Memory_Face) {
-    uint32_t face = gcalloc(1, 160), slot = gcalloc(1, 140);
-    wr32(face + 0x54, slot);                 // face->glyph = glyph slot
-    wr32(slot + 0, ARG(0)); wr32(slot + 4, face);   // slot->library, slot->face
-    if (ARG(4)) wr32(ARG(4), face);
+CSHIM(freetype6_FT_Stroker_New) {   // (library, astroker)
+    pthread_mutex_lock(&ft_mu);
+    FT_Stroker st = 0; FT_Error e = ft_lib ? FT_Stroker_New(ft_lib, &st) : FT_Err_Invalid_Library_Handle;
+    uint32_t gs = 0; if (!e) { gs = gcalloc(1, FTG_STROKER); ft_set_host(gs, FTG_STROKER, st); }
+    if (ARG(1)) wr32(ARG(1), gs);
+    pthread_mutex_unlock(&ft_mu);
+    return (uint32_t)e;
+}
+CSHIM(freetype6_FT_Stroker_Set) {   // (stroker, radius, line_cap, line_join, miter_limit)
+    pthread_mutex_lock(&ft_mu);
+    FT_Stroker st = (FT_Stroker)ft_host(ARG(0), FTG_STROKER);
+    if (st) FT_Stroker_Set(st, (FT_Fixed)(int32_t)ARG(1), (FT_Stroker_LineCap)ARG(2), (FT_Stroker_LineJoin)ARG(3), (FT_Fixed)(int32_t)ARG(4));
+    pthread_mutex_unlock(&ft_mu);
     return 0;
 }
-CSHIM(freetype6_FT_Set_Char_Size) { return 0; }
-CSHIM(freetype6_FT_Get_Char_Index) { return 0; }      // no glyphs (text renders blank for now)
-CSHIM(freetype6_FT_Load_Glyph) { return 0; }
-CSHIM(freetype6_FT_Get_Glyph) {
-    uint32_t glyph = gcalloc(1, 52);                  // zeroed FT_BitmapGlyphRec = empty bitmap
-    if (ARG(1)) wr32(ARG(1), glyph);
+CSHIM(freetype6_FT_Stroker_Done) {
+    pthread_mutex_lock(&ft_mu);
+    FT_Stroker st = (FT_Stroker)ft_host(ARG(0), FTG_STROKER);
+    if (st) { FT_Stroker_Done(st); gfree(ARG(0)); }
+    pthread_mutex_unlock(&ft_mu);
     return 0;
 }
-CSHIM(freetype6_FT_Glyph_Stroke) { return 0; }
-CSHIM(freetype6_FT_Glyph_To_Bitmap) { return 0; }     // glyph already zeroed = empty bitmap
-CSHIM(freetype6_FT_Stroker_New) { if (ARG(1)) wr32(ARG(1), gcalloc(1, 16)); return 0; }
-CSHIM(freetype6_FT_Stroker_Set) { return 0; }
-CSHIM(freetype6_FT_Stroker_Done) { return 0; }
-CSHIM(freetype6_FT_Done_Glyph) { return 0; }
-CSHIM(freetype6_FT_Done_Face) { return 0; }
-CSHIM(freetype6_FT_Done_FreeType) { return 0; }
+CSHIM(freetype6_FT_Done_Face) {
+    pthread_mutex_lock(&ft_mu);
+    uint32_t gf = ARG(0); FT_Face f = (FT_Face)ft_host(gf, FTG_FACE);
+    if (f) {
+        uint32_t slot = rd32(gf + 0x54);
+        if (slot && rd32(slot + 88)) gfree(rd32(slot + 88));
+        if (slot) gfree(slot);
+        if (rd32(gf + 0x58)) gfree(rd32(gf + 0x58));
+        if (rd32(gf + 20)) gfree(rd32(gf + 20));
+        if (rd32(gf + 24)) gfree(rd32(gf + 24));
+        FT_Done_Face(f); gfree(gf);
+    }
+    pthread_mutex_unlock(&ft_mu);
+    return 0;
+}
+CSHIM(freetype6_FT_Done_FreeType) { return 0; }   // the host library stays up for the game's lifetime
 
 // ---------------- D3DX (d3dx9_43.dll, stdcall) ----------------
 static uint16_t f32_to_f16(float f) {
@@ -480,6 +645,8 @@ void rt_game_backbuffer_size(int w, int h) {
 static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
     float a = slw_aspect, w169 = 16.0f / 9.0f;
     float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
+    extern unsigned rt_draw_tex0_w __attribute__((weak)), rt_draw_tex0_h __attribute__((weak));   /* the draw's texture 0 (d3d9_mtl) */
+    int tex64 = &rt_draw_tex0_w && &rt_draw_tex0_h && rt_draw_tex0_w == 64 && rt_draw_tex0_h == 64;
     for (unsigned q = 0; q + 4 <= n; q += 4) {
         float *v[4]; for (int i = 0; i < 4; i++) v[i] = (float *)(verts + (size_t)(q + i) * stride);
         float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, u0 = 1e9f, u1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
@@ -488,6 +655,14 @@ static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
             if (stride >= 28) { u0 = fminf(u0, v[i][5]); u1 = fmaxf(u1, v[i][5]); t0 = fminf(t0, v[i][6]); t1 = fmaxf(t1, v[i][6]); }
         }
         if (x0 <= -639.0f && x1 >= 639.0f && y0 <= -359.0f && y1 >= 359.0f && !(u1 - u0 > 0.001f || t1 - t0 > 0.001f)) continue;
+        /* The homing reticle and lock-on cursor (64x64 texture) sit on world positions the game projects into the
+           1280x720 HUD space as if it covered the whole screen, so they are already in the right place: keep each
+           quad's center and only fit its shape, so it stays round */
+        if (tex64 && x1 - x0 <= 400.0f && y1 - y0 <= 400.0f) {
+            float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            for (int i = 0; i < 4; i++) { v[i][0] = cx + (v[i][0] - cx) * sx; v[i][1] = cy + (v[i][1] - cy) * sy; }
+            continue;
+        }
         for (int i = 0; i < 4; i++) { v[i][0] *= sx; v[i][1] *= sy; }
     }
 }
@@ -496,23 +671,27 @@ static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
    clip-space quad (x, y first in each vertex): keep them 16:9, pillarboxed on wider screens and letterboxed on
    narrower ones. */
 int rt_game_draw_up(uint32_t vs, uint32_t ps, void *verts, unsigned n, unsigned stride) {
+    /* Movie subtitles (vs_f830518e) are laid out in pixels of a 720-pixel-high screen of the current aspect ratio
+       (1152x720 at 16:10, 1280x720 at 16:9) but drawn with the back buffer's size: scale them up to it */
+    if (vs == 0xf830518eu && stride >= 12) {
+        extern const float *rt_draw_vconst __attribute__((weak));
+        float W = 0, H = 0; if (&rt_draw_vconst && rt_draw_vconst) { W = rt_draw_vconst[246 * 4]; H = rt_draw_vconst[246 * 4 + 1]; }
+        if (W > 0 && H > 0) {
+            float sc = H / 720.0f;
+            for (unsigned i = 0; i < n; i++) { float *p = (float *)((uint8_t *)verts + (size_t)i * stride); p[0] = (p[0] + 0.5f) * sc - 0.5f; p[1] = (p[1] + 0.5f) * sc - 0.5f; }
+            return 1;
+        }
+        return 0;
+    }
     float a = slw_aspect, w169 = 16.0f / 9.0f;
     if (fabsf(a - w169) < 0.01f) return 0;
-    if (vs == 0x1f78d371u && stride >= 8) { slw_hud_fit((uint8_t *)verts, n, stride); return 1; }   /* SurfRide HUD */
+    if (vs == 0x1f78d371u && stride >= 8) {   /* SurfRide HUD */
+        slw_hud_fit((uint8_t *)verts, n, stride); return 1;
+    }
     if (ps != 0x2e1eaa5bu && ps != 0xe4502558u) return 0;
     float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
     for (unsigned i = 0; i < n; i++) { float *p = (float *)((uint8_t *)verts + (size_t)i * stride); p[0] *= sx; p[1] *= sy; }
     return 1;
-}
-
-/* F_50e7b0 gives HUD elements that follow world positions (homing reticle, markers) the HUD's screen size, 1280x720,
-   to scale projected positions by. With the HUD fitted into a centered 16:9 area (slw_hud_fit), the whole screen
-   is 1280/sx x 720/sy HUD units: report that, so they land on their targets. */
-void slw_hud_size(uint32_t pw, uint32_t ph) {
-    float a = slw_aspect, w169 = 16.0f / 9.0f;
-    if (fabsf(a - w169) < 0.01f) return;
-    float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
-    wrf(pw, rdf(pw) / sx); wrf(ph, rdf(ph) / sy);
 }
 
 /* Live resolution changes: F_401660 is the engine's "apply screen settings" (computes the aspect, resets the D3D9

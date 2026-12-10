@@ -1,0 +1,17 @@
+#!/bin/sh
+# OpenHex (Sonic Lost World, recompiled) launcher inside the Flatpak.
+# Vulkan driver: the runtime's Mesa when it has Turnip (Qualcomm Adreno) or the GPU's own driver; on systems whose
+# runtime has no Turnip, the copy bundled here (Mesa's freedreno Vulkan driver) is added.
+APPDIR=/app
+if [ -z "$VK_DRIVER_FILES" ] && [ -z "$VK_ICD_FILENAMES" ] && [ -z "$RT_SYSTEM_VULKAN_ONLY" ]; then
+    sys_turnip=$(ls /usr/lib/*/GL/*/lib/libvulkan_freedreno.so /usr/lib/*/GL/lib/libvulkan_freedreno.so 2>/dev/null | head -n1)
+    if [ -z "$sys_turnip" ] || [ -n "$RT_BUNDLED_TURNIP" ]; then
+        export VK_ADD_DRIVER_FILES="$APPDIR/lib/turnip/freedreno_icd.json"
+        export LD_LIBRARY_PATH="$APPDIR/lib/turnip${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        [ -n "$RT_BUNDLED_TURNIP" ] && export VK_DRIVER_FILES="$APPDIR/lib/turnip/freedreno_icd.json"
+    fi
+fi
+# Turnip on SD865 (Adreno 650): keep its defaults; DXVK's settings come from $APPDIR/share/openhex/dxvk.conf
+export DXVK_CONFIG_FILE="${DXVK_CONFIG_FILE:-$APPDIR/share/openhex/dxvk.conf}"
+export SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-wayland,x11}"
+exec "$APPDIR/bin/OpenHex" "$@"

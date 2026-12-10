@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenHex
+Comment=Sonic Lost World, recompiled for Linux (needs your own copy of the PC game)
+Exec=openhex-launch
+Icon=io.github.bittahbandit1.OpenHex
+Categories=Game;ActionGame;
+Terminal=false
+PrefersNonDefaultGPU=true

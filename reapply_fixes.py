@@ -72,20 +72,6 @@ else:
     sys.exit("RT_TARGET_FPS: anchor not found")
 
 
-# F_50e7b0 (HUD screen size, 1280x720, used to place HUD elements that follow world positions such as the homing
-# reticle): report the HUD's size at the current aspect ratio so they line up after the HUD is fitted to 16:9
-# (slw_hud_size in src/slw_shims.c)
-_anchor = '    wrf((uint32_t)(R_ecx), X_0.f[0]); /*@50e7cd*/\n'
-_hook = '    { extern void slw_hud_size(uint32_t, uint32_t); slw_hud_size(R_eax, R_ecx); }   /* [fix] HUD aspect */\n'
-for _p in sorted(_glob.glob('gen/code_*.c')):
-    _s = open(_p).read()
-    if _anchor in _s:
-        if _hook not in _s:
-            _s = _s.replace(_anchor, _anchor + _hook, 1); open(_p, 'w').write(_s); print("patched", _p, "(HUD size)")
-        break
-else:
-    sys.exit("HUD size: anchor not found")
-
 # F_401660 (applies the screen settings: aspect, D3D9 ResetEx): remember its arguments so a resolution picked in
 # the Display menu can be applied live by calling it again (slw_screen_apply_* in src/slw_shims.c)
 _anchor = '    c->fn = 0x401660u;\n'
