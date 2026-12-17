@@ -5,7 +5,7 @@ Linux (ARM64) builds. It is a static recompilation: the game's 32-bit Windows ex
 into C, compiled for arm64, and linked with a native runtime ([Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework)).
 Direct3D 9 runs on Metal directly. There is no emulator, Wine or Rosetta at run time.
 
-OpenHex contains no game code or assets. You need your own copy of Sonic Lost World from Steam.
+OpenHex contains no game code or assets. You need your own copy of Sonic Lost World from Steam. This project will not support pirated copies of the game.
 
 ## Features
 
@@ -64,7 +64,7 @@ converter's libraries). FreeType ships as source in `external/freetype` and is c
 `make app` puts `orig.exe` inside the app bundle. **Do not share a built app**: it contains SEGA's executable. Share
 the source and let people build it with their own copy.
 
-### iPad (experimental)
+### iOS (experimental)
 
 ```sh
 make -f Makefile.ios deps ipa    # build-ios/OpenHex.ipa (unsigned)
