@@ -29,7 +29,16 @@ OpenHex contains no game code or assets. You need your own copy of Sonic Lost Wo
 
 ## Building
 
-OpenHex expects Recomp-Framework next to it:
+OpenHex builds against the `slw-metal-backend` branch of Recomp-Framework, which holds the Metal backend, iPad and
+Linux targets this port needs. That branch lives on [BittahBandit1/Recomp-Framework](https://github.com/BittahBandit1/Recomp-Framework/tree/slw-metal-backend)
+until it is merged upstream. Clone both side by side, including the framework's submodules:
+
+```sh
+git clone https://github.com/BittahBandit1/OpenHex.git
+git clone --recurse-submodules -b slw-metal-backend https://github.com/BittahBandit1/Recomp-Framework.git
+```
+
+The folders end up like this:
 
 ```
 some-folder/
