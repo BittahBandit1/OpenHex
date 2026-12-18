@@ -16,3 +16,6 @@ build-ios/
 build-iossim/
 # icons taken from the game executable (SEGA artwork): make locally, not in the repository
 flatpak/icon*.png
+build-macos-dist/
+.venv/
+build-android/

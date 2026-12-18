@@ -1,0 +1,171 @@
+# OpenHex for Android (arm64): make -f Makefile.android [probe | deps | apk | devapk | install]
+# The same translated game and runtime as the Linux build, with the native Vulkan renderer (the D3D9 layer on
+# Recomp-Framework/win32/runtime/vk_render.c: no DXVK) and SDL3 for the window, input and audio. The APK is put together
+# by hand (aapt2, javac, d8, zipalign, apksigner): no Gradle.
+#
+# Toolchain: the Android SDK (ANDROID_HOME, default ~/Library/Android/sdk) with an NDK, build-tools and a platform, a
+# JDK (javac, keytool), cmake + ninja (SDL3) and meson (dxbc-spirv). Sources it builds from (SRC_DIR):
+#   SDL3     $(SDL_SRC)       the SDL3 source release (its Java classes and libSDL3.so)
+#   FFmpeg   $(FFMPEG_SRC)    the framework's third_party/ffmpeg
+#   dxbc-spirv               the framework's third_party/dxbc-spirv
+# Game files go to /sdcard/Android/data/$(PKG)/files/Game (make push-game GAME=<Sonic Lost World folder>).
+FW           ?= $(CURDIR)/../Recomp-Framework
+W32           = $(FW)/win32
+ANDROID_HOME ?= $(HOME)/Library/Android/sdk
+NDK          ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/ndk/*)))
+BUILD_TOOLS  ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/build-tools/*)))
+PLATFORM_JAR ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/platforms/android-*/android.jar)))
+ADB          ?= $(ANDROID_HOME)/platform-tools/adb
+API          ?= 29
+NDK_HOST     ?= $(if $(filter Darwin,$(shell uname -s)),darwin-x86_64,linux-x86_64)
+NDK_BIN       = $(NDK)/toolchains/llvm/prebuilt/$(NDK_HOST)/bin
+CC            = $(NDK_BIN)/aarch64-linux-android$(API)-clang
+CXX           = $(NDK_BIN)/aarch64-linux-android$(API)-clang++
+AR            = $(NDK_BIN)/llvm-ar
+STRIP         = $(NDK_BIN)/llvm-strip
+JOBS         ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+BUILD        ?= build-android
+SDL_SRC      ?= $(BUILD)/SDL3-src
+FFMPEG_SRC   ?= $(FW)/third_party/ffmpeg
+DXBC_SRC     ?= $(FW)/third_party/dxbc-spirv
+PKG           = io.github.bittahbandit1.openhex
+APK           = $(BUILD)/OpenHex.apk
+GEN_DIR       = gen
+
+# guest memory: a fixed 4 GiB window at 256 GiB (Android arm64 kernels give apps 39 bits = 512 GiB of address space)
+DEFS     = -DGUEST_BASE=0x4000000000ull -D_GNU_SOURCE
+WARN     = -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-label -Wno-parentheses-equality \
+           -Wno-tautological-constant-out-of-range-compare -Wno-int-conversion -Wno-incompatible-pointer-types \
+           -Wno-implicit-function-declaration -Wno-pointer-sign -Wno-format
+INC      = -I$(W32)/runtime -I$(W32)/tools/sm3msl -I$(BUILD)/sdl/include -I$(SDL_SRC)/include -I$(BUILD)/ffmpeg/include \
+           -I$(CURDIR)/external/freetype/include -I$(CURDIR)/src/ft
+DXVK_INC = -I$(FW)/third_party/dxvk/include -I$(FW)/third_party/dxvk/include/native/windows -I$(FW)/third_party/dxvk/include/native/directx
+CFLAGS   = -O2 -g -fPIC -fno-strict-aliasing $(WARN) $(DEFS) $(INC)
+GEN_CFLAGS = -O2 -g0 -fPIC -fno-strict-aliasing $(WARN) $(DEFS) -I$(W32)/runtime
+
+RT_C   = rt32.c native32.c imports.c kernel32.c crt.c user32.c misc.c com32.c dinput8.c steam32.c wmvcore.c xaudio2_9.c sdl32.c vk_render.c
+RT_CPP = d3d9_bridge.cpp d3d9_mtl.cpp
+GAME_SRC = src/game.c src/slw_shims.c src/android_paths.c $(sort $(wildcard src/ft/ft_*.c))
+GEN_SRC  = $(sort $(wildcard $(GEN_DIR)/code_*.c)) $(GEN_DIR)/tables.c
+GEN_OBJ  = $(patsubst %.c,$(BUILD)/%.o,$(GEN_SRC))
+RT_OBJ   = $(patsubst %.c,$(BUILD)/w32/%.o,$(RT_C)) $(patsubst %.cpp,$(BUILD)/w32/%.o,$(RT_CPP)) $(BUILD)/w32/sm3spv.o
+GAME_OBJ = $(patsubst %.c,$(BUILD)/game/%.o,$(GAME_SRC))
+FFMPEG_LIBS = $(addprefix $(BUILD)/ffmpeg/lib/,libavformat.a libavcodec.a libswscale.a libswresample.a libavutil.a)
+DXBC_LIB = $(BUILD)/dxbc-spirv/libdxbc_spv.a
+SDL_SO   = $(BUILD)/sdl/libSDL3.so
+MAIN_SO  = $(BUILD)/lib/arm64-v8a/libmain.so
+
+apk: $(APK)
+deps: $(SDL_SO) $(BUILD)/ffmpeg/lib/libavcodec.a $(DXBC_LIB)
+.PHONY: apk deps
+
+# ---------------- game code and runtime ----------------
+$(BUILD)/$(GEN_DIR)/%.o: $(GEN_DIR)/%.c $(W32)/runtime/cpu32.h
+	@mkdir -p $(dir $@)
+	$(CC) $(GEN_CFLAGS) -c $< -o $@
+$(BUILD)/libgame.a: $(GEN_OBJ)
+	rm -f $@; $(AR) rcs $@ $^
+$(BUILD)/w32/%.o: $(W32)/runtime/%.c $(wildcard $(W32)/runtime/*.h) | $(SDL_SO) $(BUILD)/ffmpeg/lib/libavcodec.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/w32/%.o: $(W32)/runtime/%.cpp $(wildcard $(W32)/runtime/*.h)
+	@mkdir -p $(dir $@)
+	$(CXX) -std=c++17 -O2 -g -fPIC $(DEFS) -Wno-everything $(INC) $(DXVK_INC) -c $< -o $@
+$(BUILD)/w32/sm3spv.o: $(W32)/tools/sm3msl/sm3spv.cpp $(W32)/runtime/sm3msl.h $(DXBC_LIB)
+	@mkdir -p $(dir $@)
+	$(CXX) -std=c++20 -O2 -g -fPIC -I$(DXBC_SRC) -I$(DXBC_SRC)/submodules/spirv_headers/include -I$(W32)/runtime -c $< -o $@
+$(BUILD)/game/%.o: %.c $(wildcard $(W32)/runtime/*.h) | $(SDL_SO)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(MAIN_SO): $(BUILD)/libgame.a $(RT_OBJ) $(GAME_OBJ) $(FFMPEG_LIBS) $(DXBC_LIB) $(SDL_SO)
+	@mkdir -p $(dir $@)
+	$(CXX) -shared -Wl,-soname,libmain.so -Wl,--no-undefined -Wl,-Bsymbolic $(RT_OBJ) $(GAME_OBJ) $(BUILD)/libgame.a $(FFMPEG_LIBS) $(DXBC_LIB) \
+	    -L$(BUILD)/sdl -lSDL3 -landroid -llog -lm -ldl -static-libstdc++ -o $@
+
+# ---------------- dependencies ----------------
+$(SDL_SRC)/CMakeLists.txt:
+	@echo "SDL3 source needed in $(SDL_SRC) (the SDL3 source release, e.g. SDL3-3.2.x.tar.gz unpacked there)"; exit 1
+$(SDL_SO): $(SDL_SRC)/CMakeLists.txt
+	cmake -S $(SDL_SRC) -B $(BUILD)/sdl -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$(NDK)/build/cmake/android.toolchain.cmake \
+	    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-$(API) -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF >/dev/null
+	ninja -C $(BUILD)/sdl SDL3-shared
+	@mkdir -p $(BUILD)/sdl/include
+$(BUILD)/ffmpeg/lib/libavcodec.a:
+	@mkdir -p $(BUILD)/ffmpeg-build
+	cd $(BUILD)/ffmpeg-build && $(abspath $(FFMPEG_SRC))/configure --prefix=$(abspath $(BUILD))/ffmpeg --enable-cross-compile \
+	    --target-os=android --arch=aarch64 --cc=$(CC) --cxx=$(CXX) --ar=$(AR) --ranlib=$(NDK_BIN)/llvm-ranlib --nm=$(NDK_BIN)/llvm-nm \
+	    --strip=$(STRIP) --enable-static --disable-shared --enable-pic --disable-programs --disable-doc --disable-network \
+	    --disable-autodetect --disable-everything --disable-avdevice --disable-avfilter --enable-demuxer=asf \
+	    --enable-decoder=wmv1,wmv2,wmv3,wmv3image,vc1,vc1image,msmpeg4v3,wmav1,wmav2,wmapro,wmavoice,wmalossless,pcm_s16le \
+	    --enable-parser=vc1 --enable-swscale --enable-swresample >/dev/null
+	$(MAKE) -C $(BUILD)/ffmpeg-build -j$(JOBS) install >/dev/null
+$(BUILD)/android-cross.ini:
+	@mkdir -p $(BUILD)
+	printf "[binaries]\nc = '$(CC)'\ncpp = '$(CXX)'\nar = '$(AR)'\nstrip = '$(STRIP)'\n[host_machine]\nsystem = 'android'\ncpu_family = 'aarch64'\ncpu = 'aarch64'\nendian = 'little'\n" > $@
+$(DXBC_LIB): $(BUILD)/android-cross.ini
+	@test -d $(BUILD)/dxbc-spirv || meson setup $(BUILD)/dxbc-spirv $(DXBC_SRC) --buildtype=release --cross-file $(abspath $(BUILD))/android-cross.ini >/dev/null
+	ninja -C $(BUILD)/dxbc-spirv libdxbc_spv.a
+
+# ---------------- the APK ----------------
+# The APK has no game in it: the builder (android/BuilderActivity.java) translates and compiles the player's own slw.exe
+# on the phone with the toolchain in assets/toolchain.zip (tools/android_toolchain.sh) and links it with the prebuilt
+# runtime (libopenhex_rt.a: the framework runtime, the Vulkan renderer, the project's own sources). Android runs programs
+# only from an app's native library folder, so Python, clang and lld go in lib/arm64-v8a as lib*_exe.so.
+# devapk: the same app with a libmain.so built here (for development: no build on the phone).
+$(BUILD)/libopenhex_rt.a: $(RT_OBJ) $(GAME_OBJ)
+	rm -f $@; $(AR) rcs $@ $^
+$(BUILD)/assets/toolchain.zip: $(BUILD)/libopenhex_rt.a $(FFMPEG_LIBS) $(DXBC_LIB) tools/android_toolchain.sh tools/translate_android.py \
+                               starts.txt reapply_fixes.py $(W32)/tools/recomp_w32.py $(wildcard $(W32)/runtime/*.h)
+	bash tools/android_toolchain.sh $(BUILD) $(FW) $(NDK)
+	@mkdir -p $(BUILD)/assets; rm -f $@
+	cd $(BUILD)/toolchain && python3 -c "import zipfile,os,sys; z=zipfile.ZipFile(sys.argv[1],'w',zipfile.ZIP_DEFLATED,compresslevel=6); \
+	    [z.write(os.path.join(r,f)) for r,d,fs in os.walk('.') for f in sorted(fs)]" $(abspath $@)
+	@ls -la $@
+toolchain: $(BUILD)/assets/toolchain.zip
+SDL_JAVA = $(shell find $(SDL_SRC)/android-project/app/src/main/java -name '*.java' 2>/dev/null)
+APP_JAVA = android/OpenHexActivity.java android/BuilderActivity.java
+$(BUILD)/classes.dex: $(SDL_SRC)/CMakeLists.txt $(APP_JAVA)
+	rm -rf $(BUILD)/java && mkdir -p $(BUILD)/java
+	javac -source 8 -target 8 -nowarn -Xlint:-options -cp $(PLATFORM_JAR) -d $(BUILD)/java $(SDL_JAVA) $(APP_JAVA)
+	$(BUILD_TOOLS)/d8 --min-api $(API) --lib $(PLATFORM_JAR) --output $(BUILD) $$(find $(BUILD)/java -name '*.class')
+$(BUILD)/debug.keystore:
+	keytool -genkeypair -keystore $@ -storepass android -keypass android -alias openhex -keyalg RSA -keysize 2048 -validity 10000 \
+	    -dname "CN=OpenHex" >/dev/null 2>&1
+# $(1): the APK, $(2): libraries for lib/arm64-v8a besides SDL3, $(3): assets folder or nothing
+define package
+	rm -rf $(BUILD)/pkg && mkdir -p $(BUILD)/pkg/lib/arm64-v8a
+	cp $(SDL_SO) $(BUILD)/pkg/lib/arm64-v8a/libSDL3.so && $(STRIP) --strip-debug $(BUILD)/pkg/lib/arm64-v8a/libSDL3.so
+	cp $(2) $(BUILD)/pkg/lib/arm64-v8a/
+	$(BUILD_TOOLS)/aapt2 link -o $(BUILD)/pkg/base.apk -I $(PLATFORM_JAR) --manifest android/AndroidManifest.xml --min-sdk-version $(API) \
+	    --target-sdk-version 34 --version-code $(VERSION_CODE) --version-name $(VERSION_NAME) $(if $(3),-A $(3))
+	cd $(BUILD)/pkg && cp base.apk unaligned.apk && cp ../classes.dex . && zip -q unaligned.apk classes.dex && zip -q -9 unaligned.apk lib/arm64-v8a/*.so
+	$(BUILD_TOOLS)/zipalign -f 4 $(BUILD)/pkg/unaligned.apk $(BUILD)/pkg/aligned.apk
+	$(BUILD_TOOLS)/apksigner sign --ks $(BUILD)/debug.keystore --ks-pass pass:android --key-pass pass:android --out $(1) $(BUILD)/pkg/aligned.apk
+	@ls -la $(1)
+endef
+VERSION_CODE ?= 2
+VERSION_NAME ?= 0.2
+$(APK): $(BUILD)/assets/toolchain.zip $(BUILD)/classes.dex android/AndroidManifest.xml $(BUILD)/debug.keystore $(SDL_SO)
+	$(call package,$@,$(BUILD)/exe/libpython_exe.so $(BUILD)/exe/libclang_exe.so $(BUILD)/exe/liblld_exe.so,$(BUILD)/assets)
+DEV_APK = $(BUILD)/OpenHex-dev.apk
+$(DEV_APK): $(MAIN_SO) $(BUILD)/classes.dex android/AndroidManifest.xml $(BUILD)/debug.keystore
+	$(call package,$@,$(MAIN_SO),)
+devapk: $(DEV_APK)
+.PHONY: toolchain devapk
+
+install: $(APK)
+	$(ADB) install -r $(APK)
+push-game:
+	@test -n "$(GAME)" || { echo "make push-game GAME=<the Sonic Lost World folder>"; exit 1; }
+	$(ADB) shell mkdir -p /sdcard/Android/data/$(PKG)/files/Game
+	$(ADB) push "$(GAME)/." /sdcard/Android/data/$(PKG)/files/Game/
+.PHONY: install push-game
+
+probe:
+	@echo "ANDROID_HOME $(ANDROID_HOME)"; ls "$(ANDROID_HOME)" 2>&1 | tr '\n' ' '; echo
+	@echo "NDK          $(NDK)"; echo "build-tools  $(BUILD_TOOLS)"; echo "platform     $(PLATFORM_JAR)"
+	@echo "java: $$(java -version 2>&1 | head -1)  javac: $$(javac -version 2>&1)"
+	@echo "cmake: $$(command -v cmake)  ninja: $$(command -v ninja)  meson: $$(command -v meson)"
+	@echo "adb: $(ADB)"; $(ADB) devices -l 2>&1
+	@df -h . | tail -1
+.PHONY: probe

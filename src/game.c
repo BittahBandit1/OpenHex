@@ -16,7 +16,15 @@ void rt_run(void);
 void mtlr_init(void) __attribute__((weak));
 void *d3d9mtl_Direct3DCreate9(unsigned) __attribute__((weak));   // present in D3D9_BACKEND=metal builds
 
+#ifdef __ANDROID__
+#define main SDL_main   // SDLActivity calls SDL_main in libmain.so
+__attribute__((visibility("default")))
+#endif
 int main(int argc, char **argv) {
+#ifdef __ANDROID__
+    extern void slw_android_early(void);
+    slw_android_early();
+#endif
 
     rt_game.name = "OpenHex";
     rt_game.window_title = "OpenHex";
@@ -72,6 +80,11 @@ int main(int argc, char **argv) {
     extern int slw_mac_paths(int, char **);
     if (!slw_mac_paths(argc, argv)) return 1;
     if (chdir(rt_game_dir) != 0) rt_log("[game] warning: chdir to %s failed: %s", rt_game_dir, strerror(errno));
+#elif defined(__ANDROID__)
+    // Android: the app's external files folder holds the game's files ("Game") and saves (android_paths.c)
+    extern int slw_android_paths(void);
+    if (!slw_android_paths()) return 1;
+    if (chdir(rt_game_dir) != 0) rt_log("[game] warning: chdir to %s failed: %s", rt_game_dir, strerror(errno));
 #else
     // Linux: saves and settings in $XDG_DATA_HOME/OpenHex (inside a Flatpak, its own data folder); the game's
     // files wherever the player keeps them (an SD card), found or picked once and remembered (linux_paths.c)
@@ -105,7 +118,14 @@ int main(int argc, char **argv) {
 #endif
     // RT_TARGET_FPS (frame-rate unlock) also sets the display pacing rate unless RT_METAL_PACE is given
     if (getenv("RT_TARGET_FPS") && !getenv("RT_METAL_PACE")) setenv("RT_METAL_PACE", getenv("RT_TARGET_FPS"), 1);
+#ifdef __ANDROID__
+    {   // no app bundle: the image is the game's own slw.exe (the same file as orig.exe)
+        static char img[1200]; snprintf(img, sizeof img, "%s/slw.exe", rt_game_dir);
+        rt_init(img);
+    }
+#else
     rt_init(NULL);
+#endif
     rt_run();
     return 0;
 }
