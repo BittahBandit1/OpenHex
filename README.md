@@ -9,7 +9,7 @@ OpenHex contains no game code or assets. You need your own copy of Sonic Lost Wo
 
 ## Features
 
-- Native Metal renderer (D3D9 → Metal, shader model 3 → Metal Shading Language), 60 fps.
+- Native Metal renderer (D3D9 → Metal, shader model 3 → Metal Shading Language)
 - Any resolution and aspect ratio. The HUD, movies and subtitles keep their 16:9 layout, and the 3D view widens or
   narrows to fit the screen.
 - Anti-aliasing: MetalFX Temporal (with render scale, for upscaling), FXAA, or MSAA 2x/4x/8x.
