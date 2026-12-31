@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OpenHex for Android (Makefile.android). Game files: /sdcard/Android/data/io.github.bittahbandit1.openhex/files/Game -->
+<!-- OpenHex for Android (Makefile.android). android/java: the setup screen and the game activity -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.bittahbandit1.openhex"
     android:installLocation="auto">
@@ -9,6 +9,13 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Setup: Steam and the download, which goes on in the background with a progress notification -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- the game's files: files adb or a file manager put in the app's folder belong to them, not to the app, and
          reading them (or a folder like /sdcard/OpenHex) takes "All files access" -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -19,21 +26,28 @@
         android:requestLegacyExternalStorage="true"
         android:allowBackup="false"
         android:extractNativeLibs="true"
+        android:largeHeap="true"
         android:isGame="true"
         android:appCategory="game"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
         android:hardwareAccelerated="true">
-        <activity android:name="io.github.bittahbandit1.openhex.BuilderActivity"
+        <!-- the setup screen (Steam sign-in, download, build) and its background work: their own process, away from the game -->
+        <activity android:name="io.github.bittahbandit1.openhex.Setup"
             android:label="OpenHex"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:process=":setup"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:screenOrientation="sensorLandscape"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|keyboardHidden|keyboard|navigation|screenSize|screenLayout|uiMode|density"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.GAME" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <service android:name="io.github.bittahbandit1.openhex.Work" android:exported="false" android:process=":setup"
+            android:foregroundServiceType="dataSync" />
         <activity android:name="io.github.bittahbandit1.openhex.OpenHexActivity"
             android:label="OpenHex"
             android:alwaysRetainTaskState="true"

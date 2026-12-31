@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="setup" android:enabled="true" android:shortcutShortLabel="@string/setup"><intent android:action="io.github.bittahbandit1.openhex.SETUP" android:targetPackage="io.github.bittahbandit1.openhex" android:targetClass="io.github.bittahbandit1.openhex.Setup"/></shortcut>
+</shortcuts>

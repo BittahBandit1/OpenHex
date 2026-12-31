@@ -1,7 +1,8 @@
 // OpenHex on Android: where Sonic Lost World's files are, and where saves go.
 //   the game's files (copied from the PC install: disk, movie, slw.exe ...): /sdcard/OpenHex/Game, or "Game" in the
 //   app's external files folder (/sdcard/Android/data/io.github.bittahbandit1.openhex/files). Reading files the app
-//   didn't create takes "All files access" (OpenHexActivity asks for it). Saves, settings and the log: the app's
+//   didn't create takes "All files access" (the setup screen asks for it). A download by the setup screen is in the app's
+//   own storage. Saves, settings and the log: the app's
 //   external files folder. RT_GAME_DIR / RT_DATA_DIR override.
 //   Test runs: when <files>/env exists, game.c's RT_DEV_DIR handling reads it (KEY=VALUE lines) and logs to <files>/game.log.
 #ifdef __ANDROID__
@@ -26,7 +27,16 @@ static const char *files_dir(void) {
 // before anything else: test-run switches (see game.c)
 void slw_android_early(void) {
     char p[1100]; snprintf(p, sizeof p, "%s/env", files_dir());
-    if (access(p, R_OK) == 0) setenv("RT_DEV_DIR", files_dir(), 0);
+    if (access(p, R_OK) == 0) { setenv("RT_DEV_DIR", files_dir(), 0); return; }
+    // the log goes where people can get at it: Documents/OpenHex/Logs/game.log (the run before: game.prev.log)
+    static const char *dirs[] = {"/sdcard/Documents/OpenHex", "/sdcard/Documents/OpenHex/Logs"};
+    for (int i = 0; i < 2; i++) mkdir(dirs[i], 0775);
+    char l[1200], o[1200];
+    for (int i = 0; i < 2; i++) {
+        snprintf(l, sizeof l, "%s/game.log", i ? files_dir() : dirs[1]); snprintf(o, sizeof o, "%s/game.prev.log", i ? files_dir() : dirs[1]);
+        rename(l, o);
+        if (freopen(l, "w", stderr)) { setvbuf(stderr, NULL, _IONBF, 0); setenv("RT_LOG_STDERR", "1", 0); break; }
+    }
 }
 int slw_android_paths(void) {
     const char *dd = getenv("RT_DATA_DIR");
@@ -59,8 +69,14 @@ int slw_android_paths(void) {
         return 0;
     }
     snprintf(p, sizeof p, "%s/display.cfg", rt_data_dir);
-    if (access(p, F_OK) != 0) {   // first launch: 720p rendering, scaled to the screen
-        FILE *f = fopen(p, "w"); if (f) { fputs("resolution=1280x720\n", f); fclose(f); }
+    int fresh = access(p, F_OK) != 0;
+    if (!fresh) {   // what first launches wrote before (16:9 with black bars at the sides), untouched by the player
+        char t[64] = ""; FILE *f = fopen(p, "r"); if (f) { t[fread(t, 1, sizeof t - 1, f)] = 0; fclose(f); }
+        fresh = !strcmp(t, "resolution=1280x720\n");
+    }
+    if (fresh) {   // first launch: 720 lines in the screen's own shape (the whole screen, no bars), scaled up to it, with the
+                   // 3D scene at 65% of that: what an Adreno 710 draws at 55-60 fps (the setup screen's Picture button changes it)
+        FILE *f = fopen(p, "w"); if (f) { fputs("resolution=720p\nrender_scale=0.65\n", f); fclose(f); }
     }
     return 1;
 }

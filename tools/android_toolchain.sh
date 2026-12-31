@@ -55,7 +55,7 @@ cp -R "$T/csw/capstone" "$TC/usr/lib/python3.14/site-packages/"
 cp "$U/lib/libcapstone.so" "$TC/usr/lib/python3.14/site-packages/capstone/lib/libcapstone.so"   # (the Android build)
 
 # the translator and what it needs
-cp "$FW/win32/tools/recomp_w32.py" "$FW/win32/tools/pe32.py" "$ROOT/tools/translate_android.py" "$TC/work/tools/"
+cp "$FW/win32/tools/recomp_w32.py" "$FW/win32/tools/regflow.py" "$FW/win32/tools/pe32.py" "$ROOT/tools/translate_android.py" "$TC/work/tools/"
 cp "$ROOT/starts.txt" "$ROOT/reapply_fixes.py" "$TC/work/"
 cp "$FW/win32/runtime/"*.h "$TC/work/runtime/"
 
@@ -71,4 +71,7 @@ AR="$SR/bin/llvm-ar"
 rm -f "$TC/link/libdxbc_spv.a"
 (cd "$B/dxbc-spirv" && "$AR" rcs "$TC/link/libdxbc_spv.a" $("$AR" t libdxbc_spv.a))
 cp "$B/libopenhex_rt.a" "$B/ffmpeg/lib/"{libavformat.a,libavcodec.a,libswscale.a,libswresample.a,libavutil.a} "$TC/link/"
-du -sh "$TC" "$B/exe"
+# what a build on the phone depends on: when any of it changes, the app builds the game again (Files.java: kitVersion)
+mkdir -p "$B/assets"
+(cd "$TC" && find work link -type f | LC_ALL=C sort | xargs cat; cat "$ROOT/android/java/io/github/bittahbandit1/openhex/Builder.java") | python3 -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])" > "$B/assets/kit-version"
+du -sh "$TC" "$B/exe"; cat "$B/assets/kit-version"

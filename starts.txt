@@ -73,3 +73,8 @@
 0xc75f70
 0xc75f78
 0xc75f80
+# Functions left alone by the translator's register flow pass (win32/tools/regflow.py): reapply_fixes.py edits the code
+# generated for these, or a hook in src/slw_shims.c reads their registers.
+opaque 9601a0
+opaque 525250
+opaque 401660

@@ -1,9 +1,9 @@
 # OpenHex
 
-**OpenHex** is a native port of **Sonic Lost World** (PC, 2015) to Apple Silicon Macs, with experimental iPad and
+**OpenHex** is a native port of **Sonic Lost World** (PC, 2015) to Apple Silicon Macs and Android, with experimental iPad and
 Linux (ARM64) builds. It is a static recompilation: the game's 32-bit Windows executable is translated ahead of time
 into C, compiled for arm64, and linked with a native runtime ([Recomp-Framework](https://github.com/NightSightProductions/Recomp-Framework)).
-Direct3D 9 runs on Metal directly. There is no emulator, Wine or Rosetta at run time.
+Direct3D 9 runs on Metal directly (Vulkan on Android). There is no emulator, Wine or Rosetta at run time.
 
 OpenHex contains no game code or assets. You need your own copy of Sonic Lost World from Steam. This project will not support pirated copies of the game.
 
@@ -74,6 +74,34 @@ Sign the `.ipa` with your own certificate or signing service. It asks for the ex
 increased-memory-limit entitlements. Copy everything in your PC's `Sonic Lost World` folder to
 **Files › On My iPad › OpenHex › Sonic Lost World**. Touch controls appear when no controller is connected.
 
+### Android
+
+The app contains no game files. On the phone, it signs in to Steam with a QR code, downloads your own copy of the game,
+then translates and compiles it there. No PC is needed, and your Steam password never enters the app.
+
+You need:
+
+- Android 13 or later on a 64-bit ARM phone with Vulkan 1.1. It is tuned for Snapdragon (845 or newer) and has been
+  tested on one phone, a Motorola Edge 2024 (Snapdragon 7s Gen 2).
+- About 8 GB for the game, plus room for the build. The app checks before it starts.
+- A controller.
+
+On the Edge 2024 the build takes about 14 minutes. After that, the icon starts the game. Hold the icon for **Setup**,
+where the **Picture** button sets the resolution of the 3D scene: Fast (65%, the default), Balanced (80%) or Sharp
+(100%). Tropical Coast Zone 1 runs at about 56 fps on Fast.
+
+Saves are inside the app's own storage, so uninstalling the app deletes them.
+
+To build the APK, install the Android SDK, an NDK, a JDK, `cmake`, `ninja` and `meson`, unpack the SDL3 source release
+in `build-android/SDL3-src`, then run:
+
+```sh
+make -f Makefile.android probe    # shows which tools were found
+make -f Makefile.android apk      # build-android/OpenHex.apk
+```
+
+This APK is safe to share. A game library built by `devapk` is not: it contains SEGA's translated code.
+
 ### Linux ARM64 (experimental)
 
 `Makefile.linux` builds an SDL3 + DXVK version, and `flatpak/` packages it. See the notes in those files.
@@ -125,6 +153,7 @@ Playable on Mac. Development and testing have been on an M3 Pro at 2560×1600 (1
 Known issues:
 - Tropical Coast Zone 3 is the heaviest stage. With MetalFX at 75% render scale it can still drop the odd frame on
   M3 Pro. A lower render scale avoids it.
+- On Android with Fast or Balanced, a thin strip at the right edge of the screen shows wrong pixels.
 - The iPad build has not had a full playthrough yet.
 - Audio is the game's own CRI middleware. Report anything that sounds wrong.
 
@@ -135,5 +164,7 @@ Known issues:
 - **FreeType**: portions of this software are copyright © The FreeType Project (www.freetype.org). All rights
   reserved. Used under the FreeType License (`external/freetype/LICENSE.TXT`).
 - **FFmpeg** (LGPL), and **SPIRV-Cross** and **dxbc-spirv** for the shader converter, through Recomp-Framework.
+- **SDL3** (zlib), **JavaSteam** (MIT) and its dependencies (`android/libs.txt`), and the LZMA decoder from **7-Zip**
+  (public domain), in the Android app.
 - Sonic Lost World © SEGA. OpenHex is an unofficial fan project, not affiliated with or endorsed by SEGA. It contains
   no SEGA code or assets.
