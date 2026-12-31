@@ -629,6 +629,7 @@ float slw_target_fps(void) {
    screens get a correct (Hor+) projection instead of a stretched 16:9 one. RT_ASPECT_STRETCH=1 keeps 16:9. */
 static float slw_aspect = 16.0f / 9.0f;
 void rt_game_backbuffer_size(int w, int h) {
+    { extern void slw_options_screen(int w, int h); slw_options_screen(getenv("RT_ASPECT_STRETCH") ? 16 : w, getenv("RT_ASPECT_STRETCH") ? 9 : h); }
     if (getenv("RT_ASPECT_STRETCH")) return;
     float a = (float)w / (float)h;
     slw_aspect = a;
@@ -647,6 +648,7 @@ static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
     float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
     extern unsigned rt_draw_tex0_w __attribute__((weak)), rt_draw_tex0_h __attribute__((weak));   /* the draw's texture 0 (d3d9_mtl) */
     int tex64 = &rt_draw_tex0_w && &rt_draw_tex0_h && rt_draw_tex0_w == 64 && rt_draw_tex0_h == 64;
+    int title = &rt_draw_tex0_w && &rt_draw_tex0_h && rt_draw_tex0_w == 1600 && rt_draw_tex0_h == 2576;
     for (unsigned q = 0; q + 4 <= n; q += 4) {
         float *v[4]; for (int i = 0; i < 4; i++) v[i] = (float *)(verts + (size_t)(q + i) * stride);
         float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f, u0 = 1e9f, u1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
@@ -655,10 +657,11 @@ static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
             if (stride >= 28) { u0 = fminf(u0, v[i][5]); u1 = fmaxf(u1, v[i][5]); t0 = fminf(t0, v[i][6]); t1 = fmaxf(t1, v[i][6]); }
         }
         if (x0 <= -639.0f && x1 >= 639.0f && y0 <= -359.0f && y1 >= 359.0f) continue;
+        if (title) continue;   /* the title's sky and clouds: over the whole screen too, but in several quads */
         /* The homing reticle and lock-on cursor (64x64 texture) sit on world positions the game projects into the
            1280x720 HUD space as if it covered the whole screen, so they are already in the right place: keep each
            quad's center and only fit its shape, so it stays round */
-        if (tex64 && x1 - x0 <= 400.0f && y1 - y0 <= 400.0f) {
+        if (tex64 && x1 - x0 <= 400.0f && fabsf((x1 - x0) - (y1 - y0)) <= 0.1f * (x1 - x0)) {   /* square: the missions' label plates share the size, in strips */
             float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
             for (int i = 0; i < 4; i++) { v[i][0] = cx + (v[i][0] - cx) * sx; v[i][1] = cy + (v[i][1] - cy) * sy; }
             continue;
@@ -688,8 +691,18 @@ int rt_game_draw_up(uint32_t vs, uint32_t ps, void *verts, unsigned n, unsigned 
     if (vs == 0x1f78d371u && stride >= 8) {   /* SurfRide HUD */
         slw_hud_fit((uint8_t *)verts, n, stride); return 1;
     }
-    if (ps != 0x2e1eaa5bu && ps != 0xe4502558u) return 0;
     float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
+    if (vs == 0x2dd1a161u && stride >= 8) {
+        /* Text in the SurfRide HUD (missions, hints, the title's version): the same centered 1280x720 space, but in
+           local coordinates that c250-c253 (scale and position) place: fit where they end up */
+        extern const float *rt_draw_vconst __attribute__((weak));
+        const float *c = &rt_draw_vconst ? rt_draw_vconst : NULL; if (!c) return 0;
+        float dx = c[250 * 4], dy = c[251 * 4 + 1], tx = c[253 * 4], ty = c[253 * 4 + 1];
+        if (dx == 0.0f || dy == 0.0f || c[250 * 4 + 1] != 0.0f || c[251 * 4] != 0.0f) return 0;
+        for (unsigned i = 0; i < n; i++) { float *p = (float *)((uint8_t *)verts + (size_t)i * stride); p[0] = p[0] * sx + tx * (sx - 1.0f) / dx; p[1] = p[1] * sy + ty * (sy - 1.0f) / dy; }
+        return 1;
+    }
+    if (ps != 0x2e1eaa5bu && ps != 0xe4502558u) return 0;
     for (unsigned i = 0; i < n; i++) { float *p = (float *)((uint8_t *)verts + (size_t)i * stride); p[0] *= sx; p[1] *= sy; }
     return 1;
 }

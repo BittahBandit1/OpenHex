@@ -75,7 +75,7 @@ int slw_android_paths(void) {
         fresh = !strcmp(t, "resolution=1280x720\n");
     }
     if (fresh) {   // first launch: 720 lines in the screen's own shape (the whole screen, no bars), scaled up to it, with the
-                   // 3D scene at 65% of that: what an Adreno 710 draws at 55-60 fps (the setup screen's Picture button changes it)
+                   // 3D scene at 65% of that: what an Adreno 710 draws at 55-60 fps (the game's Options menu changes it)
         FILE *f = fopen(p, "w"); if (f) { fputs("resolution=720p\nrender_scale=0.65\n", f); fclose(f); }
     }
     return 1;

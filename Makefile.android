@@ -49,7 +49,7 @@ GEN_CFLAGS = -O2 -g0 -fPIC $(ARCH) -fno-strict-aliasing $(WARN) $(DEFS) -I$(W32)
 
 RT_C   = rt32.c native32.c imports.c kernel32.c crt.c user32.c misc.c com32.c dinput8.c steam32.c wmvcore.c xaudio2_9.c sdl32.c vk_render.c profile.c
 RT_CPP = d3d9_bridge.cpp d3d9_mtl.cpp
-GAME_SRC = src/game.c src/slw_shims.c src/android_paths.c $(sort $(wildcard src/ft/ft_*.c))
+GAME_SRC = src/game.c src/slw_shims.c src/slw_options.c src/android_paths.c $(sort $(wildcard src/ft/ft_*.c))
 GEN_SRC  = $(sort $(wildcard $(GEN_DIR)/code_*.c)) $(GEN_DIR)/tables.c
 GEN_OBJ  = $(patsubst %.c,$(BUILD)/%.o,$(GEN_SRC))
 RT_OBJ   = $(patsubst %.c,$(BUILD)/w32/%.o,$(RT_C)) $(patsubst %.cpp,$(BUILD)/w32/%.o,$(RT_CPP)) $(BUILD)/w32/sm3spv.o
@@ -155,6 +155,19 @@ $(BUILD)/setup/libopenhex_unpack.so: android/unpack.c $(wildcard android/lzma/*)
 	@mkdir -p $(dir $@)
 	$(CC) -shared -O3 -march=armv8-a -s -fPIC -DZ7_LZMA_DEC_OPT -Wl,-soname,libopenhex_unpack.so -Wl,-z,max-page-size=16384 -Iandroid/lzma -o $@ android/unpack.c android/lzma/LzmaDec.c android/lzma/LzmaDecOpt.S
 	cd $(dir $@) && unzip -q -o -j $(abspath $(MAVEN))/zstd-jni-1.5.7-6.aar 'jni/arm64-v8a/*'
+# the Vulkan library the game gets (android/gpu): frame counting, and Turnip in place of the phone's driver by choice.
+# Turnip itself: tools/android_turnip.sh builds it from Mesa's source
+TURNIP   ?= $(BUILD)/turnip/libvulkan_freedreno.so
+$(TURNIP):
+	bash tools/android_turnip.sh $(dir $@) $(NDK)
+ADT       = android/gpu/adrenotools
+GPU_FLAGS = -std=c++20 -O2 -fPIC -shared -s -march=armv8-a -static-libstdc++ -I$(ADT) -I$(ADT)/hook -Wl,-z,max-page-size=16384
+$(BUILD)/setup/libopenhex_gpu.so: $(shell find android/gpu -type f) $(TURNIP) $(SDL_SO)
+	@mkdir -p $(dir $@)
+	$(CXX) $(GPU_FLAGS) -Wl,-soname,libhook_impl.so -o $(dir $@)libhook_impl.so $(ADT)/hook/hook_impl.cpp $(ADT)/android_linker_ns.cpp $(ADT)/elf_soname_patcher.cpp -landroid -llog -ldl
+	$(CC) -O2 -fPIC -shared -s -fvisibility=hidden -Wl,-soname,libmain_hook.so -Wl,-z,global -Wl,-z,max-page-size=16384 -o $(dir $@)libmain_hook.so $(ADT)/hook/main_hook.c -L$(dir $@) -lhook_impl
+	cp $(TURNIP) $(dir $@)
+	$(CXX) $(GPU_FLAGS) -I$(SDL_SRC)/include -Wl,-soname,libopenhex_gpu.so -o $@ android/gpu/gpu.cpp $(ADT)/driver.cpp $(ADT)/android_linker_ns.cpp $(ADT)/elf_soname_patcher.cpp -L$(BUILD)/sdl -lSDL3 -landroid -llog -ldl
 $(BUILD)/debug.keystore:
 	keytool -genkeypair -keystore $@ -storepass android -keypass android -alias openhex -keyalg RSA -keysize 2048 -validity 10000 \
 	    -dname "CN=OpenHex" >/dev/null 2>&1
@@ -173,12 +186,12 @@ define package
 	$(BUILD_TOOLS)/apksigner sign --ks $(BUILD)/debug.keystore --ks-pass pass:android --key-pass pass:android --out $(1) $(BUILD)/pkg/aligned.apk
 	@ls -la $(1)
 endef
-VERSION_CODE ?= 3
-VERSION_NAME ?= 0.3
-$(APK): $(BUILD)/assets/toolchain.zip $(BUILD)/classes.dex $(BUILD)/libdex/classes.dex $(BUILD)/setup/libopenhex_unpack.so $(shell find android/res -type f) android/AndroidManifest.xml $(BUILD)/debug.keystore $(SDL_SO)
+VERSION_CODE ?= 8
+VERSION_NAME ?= 0.7.1
+$(APK): $(BUILD)/assets/toolchain.zip $(BUILD)/classes.dex $(BUILD)/libdex/classes.dex $(BUILD)/setup/libopenhex_unpack.so $(BUILD)/setup/libopenhex_gpu.so $(shell find android/res -type f) android/AndroidManifest.xml $(BUILD)/debug.keystore $(SDL_SO)
 	$(call package,$@,$(BUILD)/exe/libpython_exe.so $(BUILD)/exe/libclang_exe.so $(BUILD)/exe/liblld_exe.so,$(BUILD)/assets)
 DEV_APK = $(BUILD)/OpenHex-dev.apk
-$(DEV_APK): $(MAIN_SO) $(BUILD)/classes.dex $(BUILD)/libdex/classes.dex $(BUILD)/setup/libopenhex_unpack.so android/AndroidManifest.xml $(BUILD)/debug.keystore
+$(DEV_APK): $(MAIN_SO) $(BUILD)/classes.dex $(BUILD)/libdex/classes.dex $(BUILD)/setup/libopenhex_unpack.so $(BUILD)/setup/libopenhex_gpu.so android/AndroidManifest.xml $(BUILD)/debug.keystore
 	$(call package,$@,$(MAIN_SO),)
 devapk: $(DEV_APK)
 .PHONY: toolchain devapk

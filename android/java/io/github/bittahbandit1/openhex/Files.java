@@ -50,15 +50,10 @@ final class Files {
     boolean built() { return bundled().exists() || library().exists() && stamp().equals(read(new File(root, "game/build.stamp"))); }
     boolean ready() { return game() != null && built(); }
 
-    // the picture settings (display.cfg, read by the game when it starts): lines of the picture, and how much of them the 3D scene gets
-    private File display() { File f = c.getExternalFilesDir(null); return new File(f == null ? root : f, "display.cfg"); }
-    static final String[] PICTURE = {"Fast", "Balanced", "Sharp"}; private static final String[] SCALE = {"0.65", "0.8", "1"};
-    int picture() {
-        String s = read(display()); if (s == null || s.equals("resolution=1280x720")) return 0;   // (that is what first starts of older versions wrote)
-        for (int i = 0; i < SCALE.length; i++) if (s.contains("render_scale=" + SCALE[i])) return i;
-        return 2;
-    }
-    void picture(int i) { try { write(display(), "resolution=720p\nrender_scale=" + SCALE[i] + "\n"); } catch (IOException e) { Journal.w("picture setting", e); } }
+    // the frame rate display (fps) and Turnip instead of the phone's own graphics driver (turnip): the game's Options menu sets
+    // them (src/slw_options.c), OpenHexActivity reads them
+    boolean on(String what) { return "1".equals(read(new File(root, what + ".cfg"))); }
+    void set(String what, boolean on) { try { write(new File(root, what + ".cfg"), on ? "1" : "0"); } catch (IOException e) { Journal.w(what + " setting", e); } }
 
     static long free(File f) { while (f != null && !f.exists()) f = f.getParentFile(); return f == null ? 0 : new StatFs(f.getPath()).getAvailableBytes(); }
     /** Space the files in a folder really take, so files that are still being filled count only what is there. */

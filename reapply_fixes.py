@@ -84,3 +84,19 @@ for _p in sorted(_glob.glob('gen/code_*.c')):
         break
 else:
     sys.exit("live resolution: anchor not found")
+
+# OpenHex's settings in the game's Options menu (src/slw_options.c), at the start of these functions of its Video page
+for _fn, _hook in ((0x409f80, 'extern int slw_options_update(CPU *); if (slw_options_update(c)) { C.esp += 8; return; }'),
+                   (0x404bd0, 'extern int slw_options_changed(CPU *); if (slw_options_changed(c)) { C.eax = 1; C.esp += 4; return; }'),
+                   (0x4078a0, 'extern int slw_options_open(CPU *); if (slw_options_open(c)) { C.esp += 8; return; }'),
+                   (0x5255c0, 'extern void slw_ui_text(CPU *); slw_ui_text(c);')):
+    _anchor = '    c->fn = 0x%xu;\n' % _fn
+    _hook = '    { %s }   /* [fix] options menu */\n' % _hook
+    for _p in sorted(_glob.glob('gen/code_*.c')):
+        _s = open(_p).read()
+        if _anchor in _s:
+            if _hook not in _s:
+                _s = _s.replace(_anchor, _anchor + _hook, 1); open(_p, 'w').write(_s); print("patched", _p, "(options menu, F_%x)" % _fn)
+            break
+    else:
+        sys.exit("options menu: F_%x not found" % _fn)

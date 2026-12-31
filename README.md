@@ -12,8 +12,11 @@ OpenHex contains no game code or assets. You need your own copy of Sonic Lost Wo
 - Native Metal renderer (D3D9 → Metal, shader model 3 → Metal Shading Language)
 - Any resolution and aspect ratio. The HUD, movies and subtitles keep their 16:9 layout, and the 3D view widens or
   narrows to fit the screen.
-- Anti-aliasing: MetalFX Temporal (with render scale, for upscaling), FXAA, or MSAA 2x/4x/8x.
-- Render scale for the 3D scene, a frame cap, and full screen. All are in the **Display** menu and apply live.
+- Anti-aliasing: MetalFX Temporal, FXAA, or MSAA 2x/4x/8x; on Android, Snapdragon GSR 2 or AMD FSR 3. MetalFX, GSR 2 and
+  FSR 3 also upscale when the render scale is below 100%.
+- Render scale for the 3D scene, a frame cap, full screen and a frame rate counter. All of these are in the game's own menu,
+  under **Options › Video**, from the title screen or the pause menu, and apply live.
+- The game's own settings (depth of field, grass, shadows, volume) are remembered between launches.
 - Controllers through Game Controller (Xbox, DualShock 4, DualSense, MFi) plus keyboard. Shift works as sprint on Mac
   keyboards, which have no Right Ctrl.
 - Steam Play launching on macOS through NightSight Recomp (NSR) and NotProton. Steam playtime, presence and the
@@ -82,13 +85,19 @@ then translates and compiles it there. No PC is needed, and your Steam password 
 You need:
 
 - Android 13 or later on a 64-bit ARM phone with Vulkan 1.1. It is tuned for Snapdragon (845 or newer) and has been
-  tested on one phone, a Motorola Edge 2024 (Snapdragon 7s Gen 2).
+  tested on a Motorola Edge 2024 (Snapdragon 7s Gen 2), a Retroid Pocket Duo Lite Plus and a Retroid Pocket Nova.
 - About 8 GB for the game, plus room for the build. The app checks before it starts.
-- A controller.
+- A controller, or the touch controls: an on-screen Xbox-style controller shows while no controller is connected.
+  Tap LT or RT twice quickly to keep it held, and once more to let go.
 
-On the Edge 2024 the build takes about 14 minutes. After that, the icon starts the game. Hold the icon for **Setup**,
-where the **Picture** button sets the resolution of the 3D scene: Fast (65%, the default), Balanced (80%) or Sharp
-(100%). Tropical Coast Zone 1 runs at about 56 fps on Fast.
+On the Edge 2024 the build takes about 14 minutes. After that, the icon starts the game. Hold the icon for **Setup**.
+The 3D scene renders at 65% scale by default; change it in the game under **Options › Video**. Tropical Coast Zone 1 runs
+at about 56 fps that way on the Edge 2024. On devices with Adreno graphics, **Graphics Driver** in the same place switches
+to Mesa's Turnip driver from the next start (experimental).
+
+With a render scale below 100%, set **Anti-Aliasing** to **GSR 2** or **FSR 3** for a much sharper picture. On a Snapdragon 8
+Gen 2, upscaling to 1280×960, GSR 2 takes about 0.6 ms of GPU time per frame and FSR 3 about 5: start with GSR 2 on slower
+phones.
 
 Saves are inside the app's own storage, so uninstalling the app deletes them.
 
@@ -138,7 +147,7 @@ with `nsr.py set-env` instead.
 
 | Where | What |
 |---|---|
-| Display menu | Resolution, aspect ratio, render scale, anti-aliasing, frame cap, full screen |
+| Options › Video, in the game | Aspect ratio, resolution, render scale, anti-aliasing, frame cap, full screen, depth of field, grass, shadows, FPS counter |
 | `RT_TARGET_FPS=120` | Frame-rate target above 60. Some of the game's systems are tuned for 60 and may misbehave |
 | `RT_SHIFT_AS_RCTRL=0` | Turn off Shift-as-sprint |
 | `RT_ASPECT_STRETCH=1` | Keep the original stretched 16:9 projection |
@@ -153,7 +162,6 @@ Playable on Mac. Development and testing have been on an M3 Pro at 2560×1600 (1
 Known issues:
 - Tropical Coast Zone 3 is the heaviest stage. With MetalFX at 75% render scale it can still drop the odd frame on
   M3 Pro. A lower render scale avoids it.
-- On Android with Fast or Balanced, a thin strip at the right edge of the screen shows wrong pixels.
 - The iPad build has not had a full playthrough yet.
 - Audio is the game's own CRI middleware. Report anything that sounds wrong.
 
@@ -165,6 +173,8 @@ Known issues:
   reserved. Used under the FreeType License (`external/freetype/LICENSE.TXT`).
 - **FFmpeg** (LGPL), and **SPIRV-Cross** and **dxbc-spirv** for the shader converter, through Recomp-Framework.
 - **SDL3** (zlib), **JavaSteam** (MIT) and its dependencies (`android/libs.txt`), and the LZMA decoder from **7-Zip**
-  (public domain), in the Android app.
+  (public domain), **Mesa**'s Turnip driver (MIT) and **libadrenotools** (BSD 2-Clause), in the Android app.
+- **Snapdragon Game Super Resolution 2** (BSD 3-Clause) and **AMD FidelityFX Super Resolution 3** (MIT), through
+  Recomp-Framework (`third_party/upscalers`).
 - Sonic Lost World © SEGA. OpenHex is an unofficial fan project, not affiliated with or endorsed by SEGA. It contains
   no SEGA code or assets.

@@ -39,7 +39,7 @@ public final class Setup extends Activity {
 
     private void refresh() {
         File game = files.game(); boolean built = files.built(), busy = State.task != null, half = files.unfinished() != null;
-        String now = game + "|" + built + busy + half + State.error + State.note + (State.qr != null) + place + files.picture();
+        String now = game + "|" + built + busy + half + State.error + State.note + (State.qr != null) + place;
         if (!now.equals(shown)) { shown = now; draw(game != null, built, busy, half); }
         if (!busy) return;
         title.setText(State.title); detail.setText(State.detail); detail.setVisibility(State.detail.isEmpty() ? View.GONE : View.VISIBLE);
@@ -77,9 +77,8 @@ public final class Setup extends Activity {
             head("Build the game", "This turns the game's program into code for this device. It happens once, takes roughly 10 to 20 minutes, and makes the device warm. Keep it on its charger.");
             button(new File(files.tools(), "work/gen/.complete").exists() ? "Continue building" : "Build", true, () -> work(Work.BUILD, null));
         } else {
-            head("Ready to play", "From now on the app's icon starts the game. To come back here, hold the icon and choose Setup. Logs are in Documents/OpenHex.");
-            button("Play", true, this::play); int k = files.picture();
-            button("Picture: " + Files.PICTURE[k] + (k == 0 ? " (best frame rate)" : k == 2 ? " (full resolution)" : ""), false, () -> files.picture((k + 1) % Files.PICTURE.length));
+            head("Ready to play", "From now on the app's icon starts the game. The picture's settings are in the game: Options, Video. To come back here, hold the icon and choose Setup. Logs are in Documents/OpenHex.");
+            button("Play", true, this::play);
             button(new Token(this).name() == null ? "Sign in to Steam" : "Check the Steam sign-in", false, () -> work(Work.SIGNIN, null));
         }
         Token t = new Token(this); if (t.name() != null) button("Sign out of Steam (" + t.name() + ")", false, () -> { t.clear(); shown = ""; });
