@@ -106,6 +106,15 @@ make boot
   cached source (ps_without_depth: needs shader_cache_v2/ps_*.metal). ps_e63fdf0d (backdrop composite) is the case.
 - mfxctl now "on jsign mvsign debug fxaa msaa".
 
+## iPad build, 2027-01-01 (replaces parts of the section below)
+- Runs as a Mac Catalyst app (runner: `catalyst build`, `runcat <secs>`; home folder claude-runs/cat-home): boots, saves,
+  menus, Options > Video, cutscenes and Windy Hill 1 played with scripted touches. Not yet run on a real iPad.
+- UIScene life cycle (RtSceneDelegate): the iOS 27 SDK's apps don't start without it.
+- Touch controls are RtTouchPad (uikit32.m), the Android TouchPad's layout, fed to gamepad.m by gamepad_touch. The gear button
+  is gone: settings are in the game's Options. Key scripts also take `t<x>-<y>[/ms]` (a finger, in points) and `shot`.
+- Personal build: the game in OpenHex.app/Game, linked into Documents/Sonic Lost World at every start (game.c,
+  link_bundled_game), because the game writes its saves next to its files. claude-runs/ios.mk sets IPA_GAME and IPA_OUT.
+
 ## iPad build (2026-12-05 evening) — built, NOT yet run on any iOS runtime
 - `make -f Makefile.ios ipa` -> build-ios/OpenHex.ipa (unsigned, ad-hoc signed with ios/OpenHex.entitlements:
   extended-virtual-addressing + increased-memory-limit; the user signs it with Signulous). Runner: `ios probe|deps|ipa`,

@@ -16,6 +16,27 @@ void rt_run(void);
 void mtlr_init(void) __attribute__((weak));
 void *d3d9mtl_Direct3DCreate9(unsigned) __attribute__((weak));   // present in D3D9_BACKEND=metal builds
 
+#if TARGET_OS_IPHONE
+#include <dirent.h>
+// A personal build (Makefile.ios: IPA_GAME) has the game's files in the app, which can't be written to, and the game
+// keeps its saves next to them: the game folder stays in Documents, with a link to each of the app's files. Made at
+// every start, because the app's own path changes when it is updated; files copied in by hand are left alone.
+static void link_bundled_game(void) {
+    extern int _NSGetExecutablePath(char *, uint32_t *);
+    char app[1024], from[1300], to[1400]; uint32_t n = sizeof app;
+    if (_NSGetExecutablePath(app, &n) != 0 || !strrchr(app, '/')) return;
+    *strrchr(app, '/') = 0; strncat(app, "/Game", sizeof app - strlen(app) - 1);
+    DIR *d = opendir(app); if (!d) return;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (e->d_name[0] == '.') continue;
+        snprintf(from, sizeof from, "%s/%s", app, e->d_name); snprintf(to, sizeof to, "%s/%s", rt_game_dir, e->d_name);
+        struct stat st; if (lstat(to, &st) == 0) { if (!S_ISLNK(st.st_mode)) continue; unlink(to); }
+        if (symlink(from, to) != 0) rt_log("[game] link %s: %s", e->d_name, strerror(errno));
+    }
+    closedir(d);
+}
+#endif
+
 #ifdef __ANDROID__
 #define main SDL_main   // SDLActivity calls SDL_main in libmain.so
 __attribute__((visibility("default")))
@@ -62,8 +83,9 @@ int main(int argc, char **argv) {
 
     // Host-side locations: the game data folder, and the save/data folder.
 #if TARGET_OS_IPHONE
-    // iPad: everything in the app's Documents folder (Files app > On My iPad > OpenHex): the game's files in
-    // "Sonic Lost World" (copied from the PC install), saves, settings and the log in "OpenHex"
+    // everything in the app's Documents folder (Files app > On My iPad > OpenHex): the game's files and its saves in
+    // "Sonic Lost World" (copied from the PC install, or links to the ones inside a personal build), settings and the
+    // log in "OpenHex"
     {
         const char *home = getenv("HOME"); char p[1100];
         snprintf(rt_game_dir, sizeof rt_game_dir, "%s/Documents/Sonic Lost World", home);
@@ -73,6 +95,7 @@ int main(int argc, char **argv) {
         if (access(p, F_OK) != 0) {   // first launch: the screen's own resolution, rendered at 75% and upscaled by MetalFX
             FILE *f = fopen(p, "w"); if (f) { fputs("resolution=native\nrender_scale=0.75\naa=metalfx\n", f); fclose(f); }
         }
+        link_bundled_game();
         if (chdir(rt_game_dir) != 0) rt_log("[game] warning: chdir to %s failed: %s", rt_game_dir, strerror(errno));
     }
 #elif defined(__APPLE__)

@@ -75,7 +75,17 @@ make -f Makefile.ios deps ipa    # build-ios/OpenHex.ipa (unsigned)
 
 Sign the `.ipa` with your own certificate or signing service. It asks for the extended-virtual-addressing and
 increased-memory-limit entitlements. Copy everything in your PC's `Sonic Lost World` folder to
-**Files › On My iPad › OpenHex › Sonic Lost World**. Touch controls appear when no controller is connected.
+**Files › On My iPad › OpenHex › Sonic Lost World**. Saves are in the same folder. Touch controls, in the same layout as the
+Android app's, appear when no controller is connected, and the picture's settings are in the game under **Options › Video**.
+
+For yourself only, a build can carry your own copy of the game inside, so there is nothing to copy on the iPad. **Never share
+it**: it is SEGA's game.
+
+```sh
+make -f Makefile.ios deps personal IPA_GAME="/path/to/Sonic Lost World" IPA_OUT="/path/for/the/ipa"
+```
+
+`make -f Makefile.ios PLATFORM=catalyst catapp IPA_GAME=…` builds the same app for the Mac, for testing.
 
 ### Android
 
@@ -142,6 +152,8 @@ python3 ../Recomp-Framework/tools/nsr.py add --appid 329440 --app /Applications/
 Then, in Steam, open Sonic Lost World › Properties › Compatibility › *Force the use of a specific Steam Play
 compatibility tool* and choose **NightSight Recomp (NSR)**. Leave the game's launch options empty; settings go in
 with `nsr.py set-env` instead.
+
+(For a build from source, `tools/steam_play.sh setup` does both commands.)
 
 ### Settings
 

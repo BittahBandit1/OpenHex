@@ -76,6 +76,24 @@ static int pick(void) {
     return 0;
 }
 
+// Steam Cloud syncs *.sdat in the game's folder when the game quits. On a drive that can't store macOS's file attributes
+// (exFAT: most external drives) macOS keeps them in a second file, "._<save>.sdat", which matches too, and Steam, which
+// has room for one save, can upload that one and drop the real save from the cloud. So those go, at start and at exit.
+// (Only macOS's own: "._" names that begin with AppleDouble's signature.)
+#include <dirent.h>
+static void drop_save_sidecars(void) {
+    DIR *d = opendir(rt_game_dir); if (!d) return;
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t n = strlen(e->d_name); if (n < 8 || strncmp(e->d_name, "._", 2) || strcmp(e->d_name + n - 5, ".sdat")) continue;
+        char p[1400]; snprintf(p, sizeof p, "%s/%s", rt_game_dir, e->d_name);
+        unsigned char m[4] = {0}; FILE *f = fopen(p, "rb"); if (!f) continue;
+        size_t got = fread(m, 1, 4, f); fclose(f);
+        if (got == 4 && !memcmp(m, "\x00\x05\x16\x07", 4)) fprintf(stderr, "[game] %s: %s\n", e->d_name, unlink(p) ? "could not be removed" : "removed (macOS attributes; not for Steam Cloud)");
+    }
+    closedir(d);
+}
+void rt_game_exit(void) { drop_save_sidecars(); }   // (ExitProcess: kernel32.c)
+
 int slw_mac_paths(int argc, char **argv) {
     const char *home = getenv("HOME"); if (!home) home = "/tmp";
     const char *dd = getenv("RT_DATA_DIR");
@@ -90,6 +108,11 @@ int slw_mac_paths(int argc, char **argv) {
                "\"Install Sonic Lost World with Steam, or copy its folder from a PC, then open OpenHex again.\"' >/dev/null 2>&1");
         return 0;
     }
+    drop_save_sidecars(); atexit(drop_save_sidecars);
     return 1;
 }
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+void rt_game_exit(void) {}   // (ExitProcess: kernel32.c; nothing to do here)
 #endif

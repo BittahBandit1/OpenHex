@@ -3,6 +3,7 @@
 PLATFORM ?= ios
 BUILD    = build-$(PLATFORM)
 include Makefile
+-include claude-runs/ios.mk   # (this Mac's own IPA_GAME and IPA_OUT, not in the repository)
 
 probe:
 	@echo "sdk: $(IOS_SDK)"; xcrun --sdk iphoneos --show-sdk-version; xcrun -sdk iphoneos clang --version | head -1
@@ -19,13 +20,45 @@ bundle: $(BUILD)/$(APP_NAME)
 	@if [ -n "$(MAC_ICNS)" ]; then \
 	    sips -s format png --resampleHeightWidth 152 152 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon76x76@2x~ipad.png" >/dev/null; \
 	    sips -s format png --resampleHeightWidth 167 167 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon83.5x83.5@2x~ipad.png" >/dev/null; \
-	    sips -s format png --resampleHeightWidth 76 76 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon76x76~ipad.png" >/dev/null; fi
+	    sips -s format png --resampleHeightWidth 76 76 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon76x76~ipad.png" >/dev/null; \
+	    sips -s format png --resampleHeightWidth 120 120 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon60x60@2x.png" >/dev/null; \
+	    sips -s format png --resampleHeightWidth 180 180 "$(MAC_ICNS)" --out "$(IPA_APP)/AppIcon60x60@3x.png" >/dev/null; fi
 	printf 'APPL????' > $(IPA_APP)/PkgInfo
 	$(if $(filter iossim,$(PLATFORM)),plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' $(IPA_APP)/Info.plist; plutil -replace DTPlatformName -string iphonesimulator $(IPA_APP)/Info.plist)
 	codesign -f -s - --entitlements ios/OpenHex.entitlements $(IPA_APP)/OpenHex
+ifneq ($(IPA_GAME),)
+ipa: personal
+else
 ipa: bundle
 	cd $(BUILD) && zip -qry OpenHex.ipa Payload
 	@ls -la $(BUILD)/OpenHex.ipa
+endif
+# A build for yourself with the game inside: make -f Makefile.ios personal IPA_GAME="<Sonic Lost World folder>" IPA_OUT="<folder>"
+#   OpenHex-personal.ipa            the whole game (about 7 GB)
+#   OpenHex-personal-nomovies.ipa   without the cutscenes (under 3 GB, for signing services that refuse large files)
+# NEVER share either: they are SEGA's game. The files go into the zip through links, so nothing is copied first.
+GAME_DROP = SLW_Broll_Kiosk_14thMay.usm ev110_trial.usm ev120_trial.usm opening_trial.usm
+personal: bundle
+	@test -f "$(IPA_GAME)/disk/sonic2013_0.cpk" || { echo "IPA_GAME is not a Sonic Lost World folder: $(IPA_GAME)"; exit 1; }
+	mkdir -p "$(IPA_OUT)" $(IPA_APP)/Game
+	for f in disk dlc slw.exe freetype6.dll zlib1.dll steam_api.dll; do ln -sfn "$(IPA_GAME)/$$f" $(IPA_APP)/Game/$$f; done
+	rm -f "$(IPA_OUT)"/OpenHex-personal*.ipa
+	cd $(BUILD) && zip -qr -n .cpk:.usm:.png "$(IPA_OUT)/OpenHex-personal-nomovies.ipa" Payload -x '*.DS_Store'
+	ln -sfn "$(IPA_GAME)/movie" $(IPA_APP)/Game/movie
+	cd $(BUILD) && zip -qr -n .cpk:.usm:.png "$(IPA_OUT)/OpenHex-personal.ipa" Payload -x '*.DS_Store' $(GAME_DROP:%='*/%')
+	rm -rf $(IPA_APP)/Game
+	python3 tools/ipa_modes.py "$(IPA_OUT)"/OpenHex-personal*.ipa
+	ls -la "$(IPA_OUT)"; df -h "$(IPA_OUT)"; shasum -a 256 "$(IPA_OUT)"/*.ipa
+	for f in "$(IPA_OUT)"/*.ipa; do unzip -tq "$$f"; zipinfo "$$f"; done
 # the iOS Simulator build (make -f Makefile.ios PLATFORM=iossim simapp): build-iossim/Payload/OpenHex.app
 simapp: bundle
-.PHONY: probe deps ipa bundle simapp
+# the iPad app as a Mac app, for tests without an iPad or a simulator: make -f Makefile.ios PLATFORM=catalyst catapp
+CAT = $(BUILD)/OpenHex.app/Contents
+catapp: $(BUILD)/$(APP_NAME)
+	rm -rf $(BUILD)/OpenHex.app; mkdir -p $(CAT)/MacOS/Game $(CAT)/Resources
+	cp $(BUILD)/$(APP_NAME) $(CAT)/MacOS/OpenHex; cp "$(GAME_EXE)" $(CAT)/Resources/orig.exe; cp ios/Info.plist $(CAT)/Info.plist
+	plutil -replace CFBundleSupportedPlatforms -json '["MacOSX"]' $(CAT)/Info.plist; plutil -replace DTPlatformName -string macosx $(CAT)/Info.plist
+	plutil -replace CFBundleIdentifier -string $(BUNDLE_ID).catalyst $(CAT)/Info.plist; plutil -replace UIDeviceFamily -json '[2]' $(CAT)/Info.plist
+	codesign -f -s - $(CAT)/MacOS/OpenHex
+	for f in disk dlc movie slw.exe; do ln -sfn "$(IPA_GAME)/$$f" $(CAT)/MacOS/Game/$$f; done
+.PHONY: probe deps ipa bundle personal simapp catapp

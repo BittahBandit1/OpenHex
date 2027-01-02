@@ -9,6 +9,9 @@
 #   restart                    quit a running game and restart this runner (picks up changes to this script)
 #   ios probe|deps|ipa         make -f Makefile.ios <target> (the iPad build) -> claude-runs/ios.log
 #   iossim build|run|stop|shot the iPad Simulator build: make it; install + launch; quit; screenshot + log (tools/ios_sim.sh)
+#   catalyst build             the iPad app as a Mac app (make -f Makefile.ios PLATFORM=catalyst catapp) -> claude-runs/ios.log
+#   runcat <secs>              run it, with claude-runs/cat-home as its home folder -> claude-runs/cat.log
+#   steamplay setup|status|remove|try <secs>   Steam Play through NSR (tools/steam_play.sh) -> claude-runs/steamplay_cmd.log
 #   installer                  setup/macos/build_installer.sh (the DMG)          -> claude-runs/installer.log
 #   cleanbuild                 the DMG's source, copied to ../_installer-test, built from scratch by its
 #                              scripts/build.sh as the installer does (game folder: RT_GAME_DIR in claude-runs/env)
@@ -53,7 +56,7 @@ do_run() {   # $1 seconds, $2 keys, [$3 app executable]
     [[ "$keys" =~ ^[a-z0-9:./,]*$ ]] || { status "bad keys '$keys'"; return; }
     stop_game; n=$((n + 1))
     status "run $n started: ${secs}s keys='$keys'"
-    RT_DEV_DIR="$PWD/$R" RT_AUTOKEYS="$keys" "$app" > /dev/null 2>&1 &
+    RT_DEV_DIR="$PWD/$R" RT_AUTOKEYS="$keys" "$app" > /dev/null 2> "$R/cat.log" &
     pid=$!
     local t=0
     while [ $t -lt "$secs" ]; do
@@ -131,6 +134,13 @@ while true; do
                             if make -f Makefile.ios PLATFORM=iossim -j"$(sysctl -n hw.ncpu)" simapp > "$R/ios.log" 2>&1; then status "iossim build ok"; else status "iossim build FAILED (see ios.log)"; fi ;;
                      run|stop|shot) bash tools/ios_sim.sh "$a" > "$R/sim_cmd.log" 2>&1; status "iossim $a done ($(tail -1 "$R/sim_cmd.log"))" ;;
                      *) status "bad iossim command '$a'" ;; esac ;;
+            catalyst) status "catalyst build started"
+                      if make -f Makefile.ios PLATFORM=catalyst -j"$(sysctl -n hw.ncpu)" catapp > "$R/ios.log" 2>&1; then status "catalyst build ok"; else status "catalyst build FAILED (see ios.log)"; fi ;;
+            runcat) mkdir -p "$R/cat-home/Documents"
+                    HOME="$PWD/$R/cat-home" RT_LOG_STDERR=1 RT_MUTE=1 RT_KEYS_FILE="$PWD/$R/keys" RT_CAPTURE_DIR="$PWD/$R/cap" do_run "$a" "" build-catalyst/OpenHex.app/Contents/MacOS/OpenHex ;;
+            steamplay) case "$a" in setup|status|remove|try)
+                     status "steamplay $a started"; bash tools/steam_play.sh "$a" "$b" > "$R/steamplay_cmd.log" 2>&1; status "steamplay $a done ($?)" ;;
+                     *) status "bad steamplay command '$a'" ;; esac ;;
             installer) status "installer started"
                        if bash setup/macos/build_installer.sh > "$R/installer.log" 2>&1; then status "installer ok ($(tail -1 "$R/installer.log"))"; else status "installer FAILED (see installer.log)"; fi ;;
             cleanbuild) do_cleanbuild ;;

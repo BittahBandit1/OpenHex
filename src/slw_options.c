@@ -37,6 +37,10 @@ extern uint64_t rt_last_surface_hwnd; extern int rt_mouse_x, rt_mouse_y; extern 
 #define HAS_FULLSCREEN 1
 #define HAS_COUNTER 1
 void rt_fps_counter(int on);                      /* cocoa32.m */
+#elif defined(__APPLE__)
+#define HAS_FULLSCREEN 0
+#define HAS_COUNTER 1
+void rt_fps_counter(int on);                      /* uikit32.m */
 #elif defined(__ANDROID__)
 #define HAS_FULLSCREEN 0
 #define HAS_COUNTER 1
