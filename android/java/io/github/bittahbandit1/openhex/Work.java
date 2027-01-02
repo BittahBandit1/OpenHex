@@ -13,7 +13,7 @@ import java.util.*;
 
 /** Does the long jobs, so they go on while the app is in the background or the screen is off. */
 public final class Work extends Service {
-    static final String DOWNLOAD = "download", FOLDER = "folder", BUILD = "build", SIGNIN = "signin", STOP = "stop";
+    static final String DOWNLOAD = "download", FOLDER = "folder", BUILD = "build", SIGNIN = "signin", CLOUD = "cloudsignin", STOP = "stop";
     private Files files; private Steam steam; private Builder builder; private volatile boolean stopped; private Thread thread;
     private PowerManager.WakeLock wake; private WifiManager.WifiLock wifi; private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -49,10 +49,10 @@ public final class Work extends Service {
             catch (Throwable t) { Journal.w("failed", t); if (!stopped) State.error = "Something went wrong: " + (t.getMessage() == null ? t.toString() : t.getMessage()); }
             ui.post(this::end);
         }, "setup"); thread.start(); ui.post(tick);
-        return SIGNIN.equals(job) || FOLDER.equals(job) ? START_NOT_STICKY : START_REDELIVER_INTENT;   // closed by the system: Android starts it again and it continues
+        return SIGNIN.equals(job) || CLOUD.equals(job) || FOLDER.equals(job) ? START_NOT_STICKY : START_REDELIVER_INTENT;   // closed by the system: Android starts it again and it continues
     }
     private void end() {
-        boolean ready = !SIGNIN.equals(State.task) && !stopped && State.error == null && files.ready(); State.task = null; State.qr = null; thread = null; steam = null; builder = null;
+        boolean ready = !SIGNIN.equals(State.task) && !CLOUD.equals(State.task) && !stopped && State.error == null && files.ready(); State.task = null; State.qr = null; thread = null; steam = null; builder = null;
         if (wake.isHeld()) wake.release(); if (wifi != null && wifi.isHeld()) wifi.release();
         stopForeground(STOP_FOREGROUND_REMOVE); if (ready) State.step("The game is ready", "");
         if (ready || State.error != null) getSystemService(NotificationManager.class).notify(2, note());
@@ -60,6 +60,10 @@ public final class Work extends Service {
     }
     private void go(String job, File place, Uri uri) throws Exception {
         if (SIGNIN.equals(job)) { steam = new Steam(this); if (!stopped) steam.check(new File(getCacheDir(), "steam-check")); return; }
+        if (CLOUD.equals(job)) {   // signing in only for the save
+            steam = new Steam(this); try { steam.cloud().list(); } finally { steam.close(); }
+            if (!stopped) State.note = "Signed in to Steam. Your save is synced with Steam Cloud when you start and when you leave the game."; return;
+        }
         if (DOWNLOAD.equals(job)) { steam = new Steam(this); if (stopped) return; steam.download(place); if (stopped) return; files.choose(place); }
         if (FOLDER.equals(job)) copyFolder(uri, place);
         File game = files.game(); if (stopped || game == null) return;

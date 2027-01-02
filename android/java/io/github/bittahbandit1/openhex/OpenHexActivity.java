@@ -37,8 +37,11 @@ public class OpenHexActivity extends SDLActivity {
         if (mLayout == null) return;   // (the game library could not be loaded: SDL shows why)
         files = new Files(this); Gpu.start(this, files);
         pad = new TouchPad(this, getIntent() != null && getIntent().getBooleanExtra("touch", false)); mLayout.addView(pad, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        counter(files.on("fps"));
+        counter(files.on("fps")); Cloud.begin(this);
     }
+    /** To the home screen or another app: Android may end the game there without a word, so the save is uploaded now. */
+    @Override
+    protected void onStop() { super.onStop(); if (files != null) Cloud.left(this); }
     private void counter(boolean on) {
         if (!on) { if (counter != null) mLayout.removeView(counter); counter = null; return; }
         if (counter != null) return;

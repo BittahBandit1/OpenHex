@@ -642,7 +642,8 @@ void rt_game_backbuffer_size(int w, int h) {
    y -360..360) that its shader maps to the whole screen: at other aspect ratios that stretches it. Each of its
    draws (indexed UP, 4 vertices per quad, x and y first, texture coordinates at floats 5-6) is fitted into a
    centered 16:9 area: wider screens squeeze x, narrower ones squeeze y. Quads covering the whole 1280x720 area
-   (fades, title and menu backdrops) still cover the screen, stretched to it: no edges at the sides. */
+   (fades, title and menu backdrops) still cover the screen: enlarged evenly, so they lose a little at two edges and are
+   never stretched. */
 static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
     float a = slw_aspect, w169 = 16.0f / 9.0f;
     float sx = a > w169 ? w169 / a : 1.0f, sy = a < w169 ? a / w169 : 1.0f;
@@ -656,8 +657,11 @@ static void slw_hud_fit(uint8_t *verts, unsigned n, unsigned stride) {
             x0 = fminf(x0, v[i][0]); x1 = fmaxf(x1, v[i][0]); y0 = fminf(y0, v[i][1]); y1 = fmaxf(y1, v[i][1]);
             if (stride >= 28) { u0 = fminf(u0, v[i][5]); u1 = fmaxf(u1, v[i][5]); t0 = fminf(t0, v[i][6]); t1 = fmaxf(t1, v[i][6]); }
         }
-        if (x0 <= -639.0f && x1 >= 639.0f && y0 <= -359.0f && y1 >= 359.0f) continue;
-        if (title) continue;   /* the title's sky and clouds: over the whole screen too, but in several quads */
+        /* (the title screen's picture is such a backdrop in several quads: sky and clouds that scroll by, the planet) */
+        if (title || (x0 <= -639.0f && x1 >= 639.0f && y0 <= -359.0f && y1 >= 359.0f)) {
+            for (int i = 0; i < 4; i++) { v[i][0] *= sx / (sx * sy); v[i][1] *= sy / (sx * sy); }
+            continue;
+        }
         /* The homing reticle and lock-on cursor (64x64 texture) sit on world positions the game projects into the
            1280x720 HUD space as if it covered the whole screen, so they are already in the right place: keep each
            quad's center and only fit its shape, so it stays round */

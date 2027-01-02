@@ -186,8 +186,8 @@ define package
 	$(BUILD_TOOLS)/apksigner sign --ks $(BUILD)/debug.keystore --ks-pass pass:android --key-pass pass:android --out $(1) $(BUILD)/pkg/aligned.apk
 	@ls -la $(1)
 endef
-VERSION_CODE ?= 8
-VERSION_NAME ?= 0.7.1
+VERSION_CODE ?= 9
+VERSION_NAME ?= 0.8
 $(APK): $(BUILD)/assets/toolchain.zip $(BUILD)/classes.dex $(BUILD)/libdex/classes.dex $(BUILD)/setup/libopenhex_unpack.so $(BUILD)/setup/libopenhex_gpu.so $(shell find android/res -type f) android/AndroidManifest.xml $(BUILD)/debug.keystore $(SDL_SO)
 	$(call package,$@,$(BUILD)/exe/libpython_exe.so $(BUILD)/exe/libclang_exe.so $(BUILD)/exe/liblld_exe.so,$(BUILD)/assets)
 DEV_APK = $(BUILD)/OpenHex-dev.apk

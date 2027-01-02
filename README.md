@@ -21,7 +21,8 @@ OpenHex contains no game code or assets. You need your own copy of Sonic Lost Wo
   keyboards, which have no Right Ctrl.
 - Steam Play launching on macOS through NightSight Recomp (NSR) and NotProton. Steam playtime, presence and the
   overlay all work.
-- Saves use the same `.sdat` files as the Windows release, so a save from a PC works.
+- Saves use the same `.sdat` files as the Windows release, so a save from a PC works. Steam Cloud keeps them in sync with
+  your other devices: through Steam Play on the Mac, and built into the app on Android.
 
 ## Requirements
 
@@ -109,7 +110,16 @@ With a render scale below 100%, set **Anti-Aliasing** to **GSR 2** or **FSR 3** 
 Gen 2, upscaling to 1280×960, GSR 2 takes about 0.6 ms of GPU time per frame and FSR 3 about 5: start with GSR 2 on slower
 phones.
 
-Saves are inside the app's own storage, so uninstalling the app deletes them.
+#### Steam Cloud saves
+
+When you are signed in to Steam, the app checks Steam Cloud each time you start the game and fetches a newer save. It
+uploads yours when you go to the home screen and when you quit. Without a connection the game starts as usual, and the save
+is uploaded the next time. If this device and Steam Cloud both have new progress, the app asks which one to keep.
+
+If you copied the game files yourself, hold the icon, open **Setup** and choose **Sign in to Steam to sync your save**. The
+same page turns Steam Cloud off. Before a save is replaced, a copy goes to `Documents/OpenHex/Save backups`.
+
+The save is the `.sdat` file next to the game files.
 
 To build the APK, install the Android SDK, an NDK, a JDK, `cmake`, `ninja` and `meson`, unpack the SDL3 source release
 in `build-android/SDL3-src`, then run:

@@ -48,6 +48,9 @@
         </activity>
         <service android:name="io.github.bittahbandit1.openhex.Work" android:exported="false" android:process=":setup"
             android:foregroundServiceType="dataSync" />
+        <!-- Steam Cloud: uploads the save when the game is left -->
+        <service android:name="io.github.bittahbandit1.openhex.Cloud" android:exported="false" android:process=":setup"
+            android:foregroundServiceType="dataSync" />
         <activity android:name="io.github.bittahbandit1.openhex.OpenHexActivity"
             android:label="OpenHex"
             android:alwaysRetainTaskState="true"

@@ -18,12 +18,14 @@ import java.util.*;
 /** The first screen: get the game, build it, play. Once everything is ready the icon starts the game directly. */
 public final class Setup extends Activity {
     private static final int BACK = 0xFF101216, CARD = 0xFF1B1F26, TEXT = 0xFFF1F3F6, DIM = 0xFFA6AEBB, ACCENT = 0xFF2F6FE4, GOOD = 0xFF55C08A, BAD = 0xFFFF8A80;
+    private static final String CLOUD = "cloud";
     private Files files; private LinearLayout steps, side; private final Handler ui = new Handler(Looper.getMainLooper()); private String shown = ""; private int place; private String job;
     private TextView title, detail, left; private ProgressBar bar; private ImageView code; private String codeText; private boolean asked;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b); files = new Files(this); Intent i = getIntent();
-        if (files.ready() && State.task == null && Intent.ACTION_MAIN.equals(i.getAction())) { play(); return; }
+        boolean start = files.ready() && State.task == null && Intent.ACTION_MAIN.equals(i.getAction());
+        if (start && !Cloud.on(this) || Cloud.playing && start) { play(); return; }
         Journal.start(this); getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout page = new LinearLayout(this); page.setBackgroundColor(BACK); page.setPadding(dp(32), dp(24), dp(32), dp(24)); page.setGravity(Gravity.CENTER_VERTICAL);
         steps = column(); side = column(); side.setBackground(round(CARD, 16, 0)); side.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -32,14 +34,33 @@ public final class Setup extends Activity {
         WindowInsetsController bars = getWindow().getInsetsController(); if (bars != null) { bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); bars.hide(WindowInsets.Type.systemBars()); }
         List<File> l = files.places(); File u = files.unfinished(); place = 0;
         if (u != null) place = l.indexOf(u); else for (int k = 0; k < l.size(); k++) if (Files.free(l.get(place)) < Files.GAME_SIZE + Files.BUILD_SIZE && Files.free(l.get(k)) > Files.free(l.get(place)) + 1_000_000_000L) place = k;
+        if (start) cloud(null);
     }
-    @Override protected void onStart() { super.onStart(); if (steps != null) { shown = ""; ui.post(look); } }
-    @Override protected void onStop() { super.onStop(); ui.removeCallbacks(look); }
+    @Override protected void onStart() { super.onStart(); front = true; if (steps != null) { shown = ""; ui.post(look); } }
+    @Override protected void onStop() { super.onStop(); front = false; ui.removeCallbacks(look); }
     private final Runnable look = new Runnable() { public void run() { refresh(); ui.postDelayed(this, 500); } };
+
+    // ---- Steam Cloud before the game: a newer save is fetched, a changed one uploaded; then the game starts ----
+    private volatile int round; private boolean front; private CloudSave.Result clash;
+    private void start() { if (Cloud.on(this) && !Cloud.playing) cloud(null); else play(); }
+    private void cloud(String choice) {
+        clash = null; State.error = null; State.note = null; if (!Cloud.network(this)) { if (choice == null) { play(); return; } State.error = "Steam Cloud needs the internet."; return; }
+        State.task = CLOUD; State.step("Steam Cloud", choice == null ? "Checking for a newer save" : "Syncing your save"); int me = ++round;
+        new Thread(() -> {
+            CloudSave.Result r = null; String bad = null;
+            try { r = Cloud.sync(getApplicationContext(), choice, () -> round != me); } catch (Problem p) { bad = p.getMessage(); Journal.i("Steam Cloud: " + bad); } catch (Exception e) { bad = "The save could not be synced."; if (round == me) Journal.w("Steam Cloud", e); }
+            CloudSave.Result o = r; String b = bad; ui.post(() -> { if (round != me) return; State.task = null; if (isDestroyed()) return;
+                if (b != null && choice != null) { State.error = "Steam Cloud: " + b + " Nothing was changed."; return; } if (o != null && o.act == CloudSave.Act.ASK) { clash = o; shown = ""; refresh(); return; }
+                if (!front) { shown = ""; return; }   // left meanwhile: the game must not jump in front of another app
+                if (b != null) Toast.makeText(getApplicationContext(), "Steam Cloud: " + b + " Playing with the save on this device.", Toast.LENGTH_LONG).show(); play(); });
+        }, "cloud").start();
+    }
+    private void skip() { round++; State.task = null; Cloud.stopSync(); play(); }
+    private String when(long t) { return android.text.format.DateUtils.formatDateTime(this, t, android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME | android.text.format.DateUtils.FORMAT_ABBREV_MONTH); }
 
     private void refresh() {
         File game = files.game(); boolean built = files.built(), busy = State.task != null, half = files.unfinished() != null;
-        String now = game + "|" + built + busy + half + State.error + State.note + (State.qr != null) + place;
+        String now = game + "|" + built + busy + half + State.error + State.note + (State.qr != null) + place + (clash != null) + CLOUD.equals(State.task);
         if (!now.equals(shown)) { shown = now; draw(game != null, built, busy, half); }
         if (!busy) return;
         title.setText(State.title); detail.setText(State.detail); detail.setVisibility(State.detail.isEmpty() ? View.GONE : View.VISIBLE);
@@ -62,7 +83,14 @@ public final class Setup extends Activity {
                 bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); bar.setMax(1000); bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT)); bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
                 side.addView(bar, new LinearLayout.LayoutParams(-1, dp(12))); space(side, 8); left = text("", 15, TEXT, false); side.addView(left);
             }
-            space(side, 20); button("Stop", false, () -> startService(new Intent(this, Work.class).setAction(Work.STOP))); return;
+            space(side, 20); if (CLOUD.equals(State.task)) { button("Play without waiting", false, this::skip); return; }
+            button("Stop", false, () -> startService(new Intent(this, Work.class).setAction(Work.STOP))); return;
+        }
+        if (clash != null) {
+            head("Which save do you want to keep?", "This device and Steam Cloud have different saves. A copy of the other one is kept in Documents/OpenHex/Save backups.");
+            button("Steam Cloud: " + when(clash.cloud) + (clash.machine.isEmpty() ? "" : ", from " + clash.machine), clash.cloud >= clash.here, () -> cloud(CloudSave.CLOUD));
+            button("This device: " + when(clash.here), clash.cloud < clash.here, () -> cloud(CloudSave.HERE));
+            button("Decide later, and play with this device's", false, () -> { clash = null; play(); }); return;
         }
         if (State.error != null) { side.addView(text(State.error, 16, BAD, false)); space(side, 16); }
         if (State.note != null) { side.addView(text(State.note, 16, GOOD, false)); space(side, 16); }
@@ -78,8 +106,9 @@ public final class Setup extends Activity {
             button(new File(files.tools(), "work/gen/.complete").exists() ? "Continue building" : "Build", true, () -> work(Work.BUILD, null));
         } else {
             head("Ready to play", "From now on the app's icon starts the game. The picture's settings are in the game: Options, Video. To come back here, hold the icon and choose Setup. Logs are in Documents/OpenHex.");
-            button("Play", true, this::play);
-            button(new Token(this).name() == null ? "Sign in to Steam" : "Check the Steam sign-in", false, () -> work(Work.SIGNIN, null));
+            button("Play", true, this::start);
+            if (new Token(this).name() == null) button("Sign in to Steam to sync your save", false, () -> work(Work.CLOUD, null));
+            else { boolean on = Cloud.on(this); button("Steam Cloud saves: " + (on ? "on" : "off"), false, () -> { Cloud.set(this, !on); shown = ""; }); }
         }
         Token t = new Token(this); if (t.name() != null) button("Sign out of Steam (" + t.name() + ")", false, () -> { t.clear(); shown = ""; });
     }

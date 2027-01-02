@@ -51,6 +51,13 @@ int slw_android_paths(void) {
         FILE *f = fopen(p, "r");
         if (f) { if (fgets(built, sizeof built, f)) built[strcspn(built, "\r\n")] = 0; fclose(f); }
     }
+    {   // the Steam account the saves belong to (Cloud.java), after the first sync with Steam Cloud
+        const char *in = SDL_GetAndroidInternalStoragePath(); char id[32] = "";
+        snprintf(p, sizeof p, "%s/steamid.cfg", in ? in : "");
+        FILE *f = fopen(p, "r");
+        if (f) { if (fgets(id, sizeof id, f)) id[strcspn(id, "\r\n")] = 0; fclose(f); }
+        if (strlen(id) == 17) setenv("RT_STEAM_ID", id, 0);
+    }
     const char *cands[] = {gd && *gd ? gd : NULL, built[0] ? built : NULL, "/sdcard/OpenHex/Game", mine};
     rt_game_dir[0] = 0;
     for (int i = 0; i < 4 && !rt_game_dir[0]; i++) {

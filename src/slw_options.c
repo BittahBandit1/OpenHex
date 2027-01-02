@@ -26,7 +26,7 @@
 /* the framework's side of the settings */
 void rt_cfg_set(const char *key, const char *val); char *rt_cfg_get(const char *key, char *out, size_t n);
 void rt_resolution_set(int w, int h); int rt_resolution_override(int *w, int *h); int rt_resolution_parse(const char *v, int *w, int *h);
-void rt_cocoa_screen_pixels(int *w, int *h);
+void rt_cocoa_screen_area(int *w, int *h, int whole, int points);
 float rt_render_scale(void); void rt_render_scale_set(float s);
 void mtlr_set_fxaa(int on); void mtlr_set_mfx(int kind); int mtlr_upscaler_supported(int kind); void mtlr_set_msaa(int n); int mtlr_msaa_supported(int n);
 void mtlr_set_pace(double hz);
@@ -92,14 +92,20 @@ static int find(int r, const char *val) { for (int i = 0; i < list[r].n; i++) if
 /* the resolutions of shape a; picks the one nearest to `lines`, or the exact value `val` (kept as a choice of its own if it is none of them) */
 static int resolutions(int a, int lines, const char *val) {
     char n[24], v[24]; int sw = 0, sh = 0, w, h, best = 0, d = 1 << 30; list[R_RES].n = 0;
-    rt_cocoa_screen_pixels(&sw, &sh); if (sw < sh) { int t = sw; sw = sh; sh = t; }
+    rt_cocoa_screen_area(&sw, &sh, 0, 0); if (sw < sh) { int t = sw; sw = sh; sh = t; }
     if (a == 0) {
         static const int ls[] = {540, 720, 900, 1080, 1440, 2160};
+        /* a Mac's desktop sizes as well, and on a MacBook the sizes that include the strip beside the camera */
+        int own[3][2] = {{0}}, k = 0; rt_cocoa_screen_area(&own[0][0], &own[0][1], 0, 1); rt_cocoa_screen_area(&own[1][0], &own[1][1], 1, 1); rt_cocoa_screen_area(&own[2][0], &own[2][1], 1, 0);
+        if (own[0][0] >= sw) own[0][1] = 0;
+        if (own[1][0] >= sw || own[1][1] == own[0][1]) own[1][1] = 0;
         for (int i = 0; i < 6; i++) if (ls[i] < sh) {
+            for (; k < 2 && own[k][1] <= ls[i]; k++) if (own[k][1]) { snprintf(n, sizeof n, "%d x %d", own[k][0], own[k][1]); snprintf(v, sizeof v, "%dx%d", own[k][0], own[k][1]); choice(R_RES, n, v); }
             snprintf(v, sizeof v, "%dp", ls[i]); if (!rt_resolution_parse(v, &w, &h)) continue;
             snprintf(n, sizeof n, "%d x %d", w, h); choice(R_RES, n, v);
         }
         snprintf(n, sizeof n, "%d x %d", sw, sh); choice(R_RES, n, "native");
+        if (own[2][0] == sw && own[2][1] > sh) { snprintf(n, sizeof n, "%d x %d", own[2][0], own[2][1]); snprintf(v, sizeof v, "%dx%d", own[2][0], own[2][1]); choice(R_RES, n, v); }
     } else for (int i = 0; i < 6 && shapes[a].r[i][0]; i++) {
         snprintf(n, sizeof n, "%d x %d", shapes[a].r[i][0], shapes[a].r[i][1]); snprintf(v, sizeof v, "%dx%d", shapes[a].r[i][0], shapes[a].r[i][1]); choice(R_RES, n, v);
     }
@@ -123,8 +129,8 @@ static void load(void) {   /* the settings in use, and which rows this device ha
     char s[64]; memset(list, 0, sizeof list); shown = 0;
     for (int a = 0; a < SHAPES; a++) choice(R_ASPECT, shapes[a].name, shapes[a].name);
     rt_cfg_get("resolution", s, sizeof s); if (!s[0]) snprintf(s, sizeof s, "1280x720");
-    int a = 0;
-    if (strchr(s, 'x')) {
+    int a = 0; resolutions(0, 720, NULL);
+    if (strchr(s, 'x') && find(R_RES, s) < 0) {
         int w = 16, h = 9; sscanf(s, "%dx%d", &w, &h); float d = 9;
         for (int i = 1; i < SHAPES; i++) for (int k = 0; k < 6 && shapes[i].r[k][0]; k++) {
             float e = fabsf((float)shapes[i].r[k][0] / (float)shapes[i].r[k][1] - (float)w / (float)h) + (shapes[i].r[k][0] == w && shapes[i].r[k][1] == h ? 0 : 0.001f);
@@ -253,12 +259,14 @@ static void act(CPU *c, uint32_t arg, int what) {   /* Back, Apply, Cancel: the 
 static void update(CPU *c, uint32_t arg) {
     uint32_t q = rd32(self + 0xe8);
     if (q) {   /* one of the game's questions is open: 1 lose the changes? 2 keep these settings? 3 cancel the changes? */
-        call(c, 0x409f80u, self + 8, 1, arg, 0, 0, 0);
-        if (rd32(self + 0xe8)) return;
+        uint32_t t = self; call(c, 0x409f80u, self + 8, 1, arg, 0, 0, 0);
+        int left = self != t; self = t;                /* (losing the changes closes the page right there, slw_options_open) */
+        if (rd32(self + 0xe8)) { if (left) self = 0; return; }
         int yes = rd32(self + 0xdc) == 0;
         if (q == 2 && yes) { keep(); now = want; snprintf(old_res, sizeof old_res, "%s", used_res); cur = C_BACK; }
         else if (q == 2) use(&want, &now, old_res);
         if ((q == 1 && yes) || (q == 3 && yes)) { resolutions(now.v[R_ASPECT], 0, old_res); want = now; settings_to_game(); cur = C_BACK; }
+        if (left) { self = 0; alive = 0; }
         return;
     }
     uint32_t k = rd32(0xfd3edcu), ev = rd32(self + 0x12c) >> 2 & 15; wr32(self + 0x12c, rd32(self + 0x12c) & ~0x3cu);

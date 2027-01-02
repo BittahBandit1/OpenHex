@@ -4,6 +4,7 @@ import android.content.Context;
 import in.dragonbra.javasteam.depotdownloader.*;
 import in.dragonbra.javasteam.depotdownloader.data.*;
 import in.dragonbra.javasteam.enums.EResult;
+import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesCloudSteamclient.*;
 import in.dragonbra.javasteam.steam.authentication.*;
 import in.dragonbra.javasteam.steam.handlers.steamapps.License;
 import in.dragonbra.javasteam.steam.handlers.steamapps.callback.LicenseListCallback;
@@ -34,7 +35,11 @@ final class Steam {
     private volatile List<License> licenses; private volatile Problem failure; private volatile DepotDownloader downloader; 
     private final Set<Integer> skipped = ConcurrentHashMap.newKeySet();   // parts the library left out in this pass because Steam did not answer
 
-    Steam(Context c) { token = new Token(c); }
+    /** Quiet: for the save's sync. Uses the saved sign-in or none, leaves the setup screen alone, and gives up soon when Steam can't be reached. */
+    private final boolean quiet; private volatile OkHttpClient http; private volatile int cell;
+    Steam(Context c) { this(c, false); }
+    Steam(Context c, boolean quiet) { token = new Token(c); this.quiet = quiet; }
+    private void step(String t, String d) { if (!quiet) State.step(t, d); }
     void stop() { stopped = true; State.qr = null; try { DepotDownloader d = downloader; if (d != null) d.close(); SteamClient k = client; if (k != null) k.disconnect(); } catch (Exception ignored) { } }
 
     private final LogListener LOG = new LogListener() {
@@ -45,8 +50,8 @@ final class Steam {
     private static okhttp3.Dispatcher many() { okhttp3.Dispatcher d = new okhttp3.Dispatcher(); d.setMaxRequests(64); d.setMaxRequestsPerHost(12); return d; }
     private void connect() throws Problem {
         LogManager.removeListener(LOG); LogManager.addListener(LOG);
-        if (licenses == null) State.step("Connecting to Steam", ""); online = connected = false; offlineAt = System.currentTimeMillis();
-        SteamConfiguration cfg = SteamConfiguration.create(b -> b.withHttpClient(new OkHttpClient.Builder().dispatcher(many()).connectionPool(new okhttp3.ConnectionPool(48, 1, TimeUnit.MINUTES)).connectTimeout(10, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()));
+        if (licenses == null) step("Connecting to Steam", ""); online = connected = false; offlineAt = System.currentTimeMillis();
+        SteamConfiguration cfg = SteamConfiguration.create(b -> b.withHttpClient(http = new OkHttpClient.Builder().dispatcher(many()).connectionPool(new okhttp3.ConnectionPool(48, 1, TimeUnit.MINUTES)).connectTimeout(10, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()));
         SteamClient c = client = new SteamClient(cfg); CallbackManager m = new CallbackManager(c); user = c.getHandler(SteamUser.class); int[] lost = {0};
         m.subscribe(ConnectedCallback.class, x -> { if (client != c) return; connected = true; if (!signingIn) new Thread(this::signIn, "sign-in").start(); });
         m.subscribe(DisconnectedCallback.class, x -> {
@@ -61,7 +66,7 @@ final class Steam {
             if (x.getResult() == EResult.LogonSessionReplaced || x.getResult() == EResult.LoggedInElsewhere) token.session(true);
         });
         m.subscribe(LoggedOnCallback.class, x -> {
-            EResult r = x.getResult(); if (r == EResult.OK) { State.qr = null; waitUntil = 0; token.accepted(); return; }
+            EResult r = x.getResult(); if (r == EResult.OK) { State.qr = null; waitUntil = 0; cell = x.getCellID(); token.accepted(); return; }
             Journal.w("Steam: sign-in refused: " + r + ", " + x.getExtendedResult(), null);
             if (r == EResult.ServiceUnavailable || r == EResult.TryAnotherCM || r == EResult.Busy || r == EResult.Timeout || r == EResult.NoConnection || signingIn) return;   // it reconnects
             boolean limit = r == EResult.RateLimitExceeded || r == EResult.AccountLoginDeniedThrottle; int n = token.refused() + (limit ? 0 : 1);
@@ -78,24 +83,26 @@ final class Steam {
     /** True while Steam should be left alone. The next connection is made when the time is over. */
     private boolean hold() {
         long u = token.until(), now = System.currentTimeMillis(); if (u <= now || u > now + 24 * 3600000L) return false;
+        if (quiet) { failure = new Problem("wait", "Steam is not taking sign-ins right now."); return true; }
         waitUntil = u; String at = new java.text.SimpleDateFormat("HH:mm", Locale.US).format(new Date(u)); Journal.i("Steam: waiting until " + at + " before signing in");
-        if (licenses == null) State.step("Waiting for Steam", "Steam is blocking new sign-ins for a while, after many in a short time. Your sign-in is saved. The next try is at " + at + ", by itself."); return true;
+        if (licenses == null) step("Waiting for Steam", "Steam is blocking new sign-ins for a while, after many in a short time. Your sign-in is saved. The next try is at " + at + ", by itself."); return true;
     }
     private void signIn() {
         signingIn = true;
         try {
             String name = token.name(), t = token.token();
+            if (t == null && quiet) { failure = new Problem("signin", "Steam wants you to sign in again."); return; }
             if (t == null) { AuthPollResult p = scan(); if (p == null) return; name = p.getAccountName(); t = p.getRefreshToken(); token.save(name, t); Journal.i("Steam: code approved, " + Token.about(t)); }
             if (hold()) { signingIn = false; client.disconnect(); return; }
             if (!awaitConnection()) return;
-            if (licenses == null) State.step("Signing in to Steam", name);
+            if (licenses == null) step("Signing in to Steam", name);
             LogOnDetails l = new LogOnDetails(); l.setUsername(name); l.setAccessToken(t); l.setShouldRememberPassword(true); l.setLoginID(token.session(false)); signingIn = false; user.logOn(l);
         } catch (Exception e) { Journal.w("Steam: sign-in", e); State.qr = null; if (!stopped) client.disconnect(); }
         finally { signingIn = false; }
     }
     /** Shows the code and waits until it is approved. The same code stays valid when the connection drops; Steam says when it has run out. */
     private AuthPollResult scan() {
-        State.step("Sign in to Steam", "Open the Steam app on your phone, choose Steam Guard, then Scan a QR code.");
+        step("Sign in to Steam", "Open the Steam app on your phone, choose Steam Guard, then Scan a QR code.");
         QrAuthSession s = null;
         while (!stopped) {
             try {
@@ -117,7 +124,8 @@ final class Steam {
     /** Waits until this is signed in to Steam; starts over with a new connection when the old one does not come back. */
     private void ready() throws Problem {
         if (client == null) connect();
-        for (long since = System.currentTimeMillis(), tries = 0; !online && !stopped; pause()) {
+        for (long since = System.currentTimeMillis(), begun = since, tries = 0; !online && !stopped; pause()) {
+            if (quiet && System.currentTimeMillis() - begun > 20000) throw new Problem("network", "Could not reach Steam.");
             if (State.qr != null || signingIn || waitUntil > System.currentTimeMillis()) since = System.currentTimeMillis();   // the person is still scanning
             if (System.currentTimeMillis() - since < 45000) continue;
             if (++tries > 6) throw new Problem("network", "Could not reach Steam. Check the internet connection and try again.");
@@ -135,7 +143,7 @@ final class Steam {
                 for (in.dragonbra.javasteam.types.FileData x : m.getFiles()) { String n = x.getFileName().replace('\\', '/').toLowerCase(Locale.ROOT); exe |= n.equals(Files.EXE); data |= n.equals(Files.DATA); } }
             if (got >= 0 && exe && data) break;
             if (i >= 8) throw new Problem("steam", "Steam did not provide the list of files. Try again in a few minutes.");
-            Journal.i("Steam: the list is not complete yet, trying again"); State.step("Getting the list of files", "Steam is slow to answer, trying again"); sleep(4000);
+            Journal.i("Steam: the list is not complete yet, trying again"); step("Getting the list of files", "Steam is slow to answer, trying again"); sleep(4000);
         }
         long total = 0; for (long n : size.values()) total += n; return total;
     }
@@ -146,7 +154,7 @@ final class Steam {
     void check(File temp) throws Problem, IOException {
         ready(); if (stopped) return;
         try {
-            Files.delete(temp); temp.mkdirs(); State.step("Checking that this account has the game", ""); Map<Integer, Long> size = new ConcurrentHashMap<>();
+            Files.delete(temp); temp.mkdirs(); step("Checking that this account has the game", ""); Map<Integer, Long> size = new ConcurrentHashMap<>();
             long total = list(temp, size); if (stopped) return;
             Journal.i("Steam: parts and sizes " + size);
             // the smallest part of the game over 1 MB as a trial
@@ -165,7 +173,7 @@ final class Steam {
     /** Downloads into the folder, or finishes and checks what is already there. */
     void download(File game) throws Problem, IOException {
         ready(); if (stopped) return;
-        game.mkdirs(); new File(game, ".incomplete").createNewFile(); State.step("Getting the list of files", "");
+        game.mkdirs(); new File(game, ".incomplete").createNewFile(); step("Getting the list of files", "");
         Map<Integer, Long> size = new ConcurrentHashMap<>(); long total = list(game, size); if (stopped) return;
         Journal.i("Steam: parts and sizes " + size);
         long need = total - Files.used(game), free = Files.free(game);
@@ -194,14 +202,14 @@ final class Steam {
         IDownloadListener ear = new IDownloadListener() {
             private void show(int depot, float p) {
                 last[0] = System.currentTimeMillis();
-                if (!moving[0]) { moving[0] = true; State.step("Downloading the game", ""); }
+                if (!moving[0]) { moving[0] = true; step("Downloading the game", ""); }
                 long d = before; for (long b : bytes.values()) d += b; d = Math.min(d, whole); State.progress(d, whole); State.detail = Files.gb(d) + " of " + Files.gb(whole);
             }
             @Override public void onItemAdded(DownloadItem i) { }
             @Override public void onDownloadStarted(DownloadItem i) { }
             @Override public void onDownloadCompleted(DownloadItem i) { }
             @Override public void onDownloadFailed(DownloadItem i, Throwable e) { bad[0] = e; }
-            @Override public void onStatusUpdate(String s) { last[0] = System.currentTimeMillis(); if (s.startsWith("Validating")) reading[0] = true; if (s.startsWith("Validating") && !moving[0]) State.step("Checking the files", "Large files take a few minutes"); }
+            @Override public void onStatusUpdate(String s) { last[0] = System.currentTimeMillis(); if (s.startsWith("Validating")) reading[0] = true; if (s.startsWith("Validating") && !moving[0]) step("Checking the files", "Large files take a few minutes"); }
             @Override public void onChunkCompleted(int depot, float p, long packed, long plain) { bytes.put(depot, plain); show(depot, p); }
             @Override public void onFileCompleted(int depot, String name, float p) { bytes.merge(depot, 1L, Math::max); show(depot, p); }
             @Override public void onDepotCompleted(int depot, long packed, long plain) { bytes.put(depot, plain); }
@@ -230,4 +238,69 @@ final class Steam {
         if (n > 0) { long ms = System.currentTimeMillis() - begun; Journal.i("Steam: " + Files.gb(n) + " in " + ms / 1000 + " s, " + n / 125 / Math.max(ms, 1) + " Mbit/s"); }
         return n > 0 ? n : clean ? 0 : -1;
     }
+
+    // ---- Steam Cloud: the calls Steam's own client makes for a game's saves (Cloud service, steammessages_cloud.steamclient.proto) ----
+    private interface Call<T extends com.google.protobuf.GeneratedMessage.Builder<T>> { in.dragonbra.javasteam.types.AsyncJobSingle<in.dragonbra.javasteam.steam.handlers.steamunifiedmessages.callback.ServiceMethodResponse<T>> make(); }
+    /** Opens the connection, signed in; the calls below need it. */
+    CloudSave.Remote cloud() throws Problem {
+        ready(); if (stopped) throw new Problem("stopped", "Stopped.");
+        final in.dragonbra.javasteam.rpc.service.Cloud rpc = client.getHandler(in.dragonbra.javasteam.steam.handlers.steamunifiedmessages.SteamUnifiedMessages.class).createService(in.dragonbra.javasteam.rpc.service.Cloud.class);
+        return new CloudSave.Remote() {
+            private <T extends com.google.protobuf.GeneratedMessage.Builder<T>> T ask(String what, Call<T> c) throws Exception {
+                in.dragonbra.javasteam.steam.handlers.steamunifiedmessages.callback.ServiceMethodResponse<T> a = c.make().toFuture().get(20, TimeUnit.SECONDS);
+                if (a.getResult() != EResult.OK) throw new IOException("Steam Cloud, " + what + ": " + a.getResult()); return a.getBody();
+            }
+            @Override public long account() { return client.getSteamID().convertToUInt64(); }
+            @Override public List<CloudSave.Item> list() throws Exception {
+                CCloud_GetAppFileChangelist_Response.Builder l = ask("list", () -> rpc.getAppFileChangelist(CCloud_GetAppFileChangelist_Request.newBuilder().setAppid(APP).setSyncedChangeNumber(0).build()));
+                List<CloudSave.Item> out = new ArrayList<>();
+                for (CCloud_AppFileInfo f : l.getFilesList()) {
+                    if (f.getPersistState() != in.dragonbra.javasteam.protobufs.steamclient.Enums.ECloudStoragePersistState.k_ECloudStoragePersistStatePersisted) continue;
+                    String p = f.hasPathPrefixIndex() && f.getPathPrefixIndex() < l.getPathPrefixesCount() ? l.getPathPrefixes(f.getPathPrefixIndex()) : "";
+                    if (!p.isEmpty() && !p.endsWith("/") && !p.endsWith("%")) p += "/";
+                    out.add(new CloudSave.Item(p + f.getFileName(), CloudSave.hex(f.getShaFile().toByteArray()), f.getTimeStamp() * 1000, f.hasMachineNameIndex() && f.getMachineNameIndex() < l.getMachineNamesCount() ? l.getMachineNames(f.getMachineNameIndex()) : ""));
+                }
+                StringBuilder b = new StringBuilder("Steam Cloud: change " + l.getCurrentChangeNumber() + ", " + out.size() + " files"); for (CloudSave.Item i : out) b.append(", ").append(i.name.replaceAll("[0-9]{12,}", "[id]")).append(' ').append(i.sha, 0, 8); Journal.i(b.toString());
+                return out;
+            }
+            @Override public byte[] get(CloudSave.Item i) throws Exception {
+                CCloud_ClientFileDownload_Response.Builder d = ask("download", () -> rpc.clientFileDownload(CCloud_ClientFileDownload_Request.newBuilder().setAppid(APP).setFilename(i.name).build()));
+                if (d.getEncrypted() || d.getRawFileSize() > 16 << 20) throw new IOException("Steam Cloud: a file this app can't read");
+                okhttp3.Request.Builder q = new okhttp3.Request.Builder().url((d.getUseHttps() ? "https://" : "http://") + d.getUrlHost() + d.getUrlPath());
+                for (CCloud_ClientFileDownload_Response.HTTPHeaders h : d.getRequestHeadersList()) q.header(h.getName(), h.getValue());
+                byte[] b; try (okhttp3.Response a = http.newCall(q.build()).execute()) { if (!a.isSuccessful()) throw new IOException("Steam Cloud, download: " + a.code()); b = a.body().bytes(); }
+                if (d.getFileSize() != d.getRawFileSize() && b.length > 2 && b[0] == 'P' && b[1] == 'K')   // stored packed
+                    try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(b))) { if (z.getNextEntry() == null) throw new IOException("Steam Cloud: an empty file"); b = z.readAllBytes(); }
+                return b;
+            }
+            @Override public void put(String name, byte[] data, long time, List<String> remove) throws Exception {
+                CCloud_BeginAppUploadBatch_Request.Builder q = CCloud_BeginAppUploadBatch_Request.newBuilder().setAppid(APP).setMachineName(android.os.Build.MODEL).addAllFilesToDelete(remove); if (name != null) q.addFilesToUpload(name);
+                long batch = ask("begin", () -> rpc.beginAppUploadBatch(q.build())).getBatchId(); boolean ok = false;
+                try {
+                    for (String x : remove) ask("remove", () -> rpc.clientDeleteFile(CCloud_ClientDeleteFile_Request.newBuilder().setAppid(APP).setFilename(x).setIsExplicitDelete(true).setUploadBatchId(batch).build()));
+                    if (name != null) send(name, data, time, batch);
+                    ok = true;
+                } finally { boolean good = ok; try { ask("end", () -> rpc.completeAppUploadBatchBlocking(CCloud_CompleteAppUploadBatch_Request.newBuilder().setAppid(APP).setBatchId(batch).setBatchEresult((good ? EResult.OK : EResult.Fail).code()).build())); } catch (Exception e) { if (ok) throw e; } }
+            }
+            private void send(String name, byte[] data, long time, long batch) throws Exception {
+                com.google.protobuf.ByteString sha = com.google.protobuf.ByteString.copyFrom(java.security.MessageDigest.getInstance("SHA-1").digest(data));
+                in.dragonbra.javasteam.steam.handlers.steamunifiedmessages.callback.ServiceMethodResponse<CCloud_ClientBeginFileUpload_Response.Builder> a = rpc.clientBeginFileUpload(CCloud_ClientBeginFileUpload_Request.newBuilder().setAppid(APP).setFileSize(data.length).setRawFileSize(data.length)
+                    .setFileSha(sha).setTimeStamp(time / 1000).setFilename(name).setPlatformsToSync(-1).setCellId(cell).setCanEncrypt(false).setIsSharedFile(false).setUploadBatchId(batch).build()).toFuture().get(20, TimeUnit.SECONDS);
+                if (a.getResult() == EResult.DuplicateRequest) return;   // Steam has this very file already
+                if (a.getResult() != EResult.OK) throw new IOException("Steam Cloud, upload: " + a.getResult());
+                if (a.getBody().getEncryptFile()) throw new IOException("Steam Cloud wants an encrypted file");
+                boolean sent = true;
+                for (ClientCloudFileUploadBlockDetails b : a.getBody().getBlockRequestsList()) {
+                    byte[] part = b.hasExplicitBodyData() && !b.getExplicitBodyData().isEmpty() ? b.getExplicitBodyData().toByteArray() : Arrays.copyOfRange(data, (int) b.getBlockOffset(), (int) b.getBlockOffset() + (b.getBlockLength() > 0 ? b.getBlockLength() : data.length));
+                    String type = "application/octet-stream"; okhttp3.Request.Builder q = new okhttp3.Request.Builder().url((b.getUseHttps() ? "https://" : "http://") + b.getUrlHost() + b.getUrlPath());
+                    for (ClientCloudFileUploadBlockDetails.HTTPHeaders h : b.getRequestHeadersList()) { if (h.getName().equalsIgnoreCase("Content-Type")) type = h.getValue(); else if (!h.getName().equalsIgnoreCase("Content-Length")) q.header(h.getName(), h.getValue()); }
+                    q.method(b.getHttpMethod() == 3 ? "POST" : "PUT", okhttp3.RequestBody.create(part, okhttp3.MediaType.parse(type)));
+                    try (okhttp3.Response x = http.newCall(q.build()).execute()) { if (!x.isSuccessful()) { Journal.w("Steam Cloud, upload: " + x.code(), null); sent = false; } }
+                }
+                boolean good = sent; CCloud_ClientCommitFileUpload_Response.Builder c = ask("commit", () -> rpc.clientCommitFileUpload(CCloud_ClientCommitFileUpload_Request.newBuilder().setTransferSucceeded(good).setAppid(APP).setFileSha(sha).setFilename(name).build()));
+                if (!sent || !c.getFileCommitted()) throw new IOException("Steam Cloud did not take the save");
+            }
+        };
+    }
+    void close() { try { if (online) user.logOff(); } catch (Exception ignored) { } stop(); }
 }
